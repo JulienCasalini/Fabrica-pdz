@@ -28,11 +28,14 @@ def get_R3_actions():
     return actions
 
 
-def check_assemblable(asset_folder, assembly_dir, parts_fix, part_move, pose=None, save_sdf=False, debug=0, render=False, return_path=False, optimize_path=False, min_sep=None, adaptive_sample=False):
+def check_assemblable(asset_folder, assembly_dir, parts_fix, part_move, pose=None, save_sdf=False, debug=0, render=False, return_path=False, optimize_path=False, min_sep=None, adaptive_sample=False, force_mag=None):
     '''
     Check if certain parts are disassemblable
     '''
-    planner = MultiPartPathPlanner(asset_folder, assembly_dir, parts_fix, part_move, pose=pose, save_sdf=save_sdf, adaptive_sample=adaptive_sample)
+    kwargs = {}
+    if force_mag is not None:
+        kwargs['force_mag'] = force_mag
+    planner = MultiPartPathPlanner(asset_folder, assembly_dir, parts_fix, part_move, pose=pose, save_sdf=save_sdf, adaptive_sample=adaptive_sample, **kwargs)
 
     actions = get_R3_actions()
     best_action = None
@@ -74,11 +77,14 @@ def check_assemblable(asset_folder, assembly_dir, parts_fix, part_move, pose=Non
         return best_action
 
 
-def _check_assemblable_worker(asset_folder, assembly_dir, parts_fix, part_move, pose, save_sdf, optimize_path, min_sep, adaptive_sample, action, debug, render):
+def _check_assemblable_worker(asset_folder, assembly_dir, parts_fix, part_move, pose, save_sdf, optimize_path, min_sep, adaptive_sample, action, debug, render, force_mag=None):
     '''
     Worker process for check_assemblable_parallel
     '''
-    planner = MultiPartPathPlanner(asset_folder, assembly_dir, parts_fix, part_move, pose=pose, save_sdf=save_sdf, adaptive_sample=adaptive_sample)
+    kwargs = {}
+    if force_mag is not None:
+        kwargs['force_mag'] = force_mag
+    planner = MultiPartPathPlanner(asset_folder, assembly_dir, parts_fix, part_move, pose=pose, save_sdf=save_sdf, adaptive_sample=adaptive_sample, **kwargs)
     success, path = planner.check_success(action, return_path=True, min_sep=min_sep)
 
     if debug > 0:
@@ -107,13 +113,13 @@ def _check_assemblable_worker(asset_folder, assembly_dir, parts_fix, part_move, 
     return success, path, action
 
 
-def check_assemblable_parallel(asset_folder, assembly_dir, parts_fix, part_move, num_proc, pose=None, save_sdf=False, debug=0, render=False, return_path=False, optimize_path=False, min_sep=None, adaptive_sample=False):
+def check_assemblable_parallel(asset_folder, assembly_dir, parts_fix, part_move, num_proc, pose=None, save_sdf=False, debug=0, render=False, return_path=False, optimize_path=False, min_sep=None, adaptive_sample=False, force_mag=None):
     '''
     Parallel version of check_assemblable
     '''
     actions = get_R3_actions()
     if num_proc < len(actions):
-        return check_assemblable(asset_folder, assembly_dir, parts_fix, part_move, pose=pose, save_sdf=save_sdf, debug=debug, render=render, return_path=return_path, optimize_path=optimize_path, min_sep=min_sep, adaptive_sample=adaptive_sample)
+        return check_assemblable(asset_folder, assembly_dir, parts_fix, part_move, pose=pose, save_sdf=save_sdf, debug=debug, render=render, return_path=return_path, optimize_path=optimize_path, min_sep=min_sep, adaptive_sample=adaptive_sample, force_mag=force_mag)
     
     best_action = None
     best_path = None
@@ -121,7 +127,7 @@ def check_assemblable_parallel(asset_folder, assembly_dir, parts_fix, part_move,
 
     worker_args = []
     for action in actions:
-        worker_args.append((asset_folder, assembly_dir, parts_fix, part_move, pose, save_sdf, optimize_path, min_sep, adaptive_sample, action, 0, False))
+        worker_args.append((asset_folder, assembly_dir, parts_fix, part_move, pose, save_sdf, optimize_path, min_sep, adaptive_sample, action, 0, False, force_mag))
 
     for (success, path, action) in parallel_execute(_check_assemblable_worker, worker_args, num_proc=num_proc, terminate_func=None, show_progress=False):
         if debug > 0:

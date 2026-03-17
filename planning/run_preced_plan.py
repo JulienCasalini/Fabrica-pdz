@@ -87,40 +87,61 @@ def run_preced_plan(assembly_dir, log_dir, arm_type, num_proc=1, inner_num_proc=
 
     t_start = time()
 
-    while len(parts_assembled) > 1:
-        tier = {}
+    force_mags = [1, 2, 4, 8, 16, 32, 64, 100]
+    
+    for force_mag in force_mags:
+        if verbose:
+            print(f'[run_preced_plan] Attempting full precedence plan with force_mag = {force_mag}')
+            
+        tiers = []
+        parts_assembled = sorted(load_part_ids(assembly_dir))
+        success_plan = True
 
-        args, kwargs = [], []
-        for part_move in parts_assembled:
-            parts_fix = parts_assembled.copy()
-            parts_fix.remove(part_move)
-            args.append((asset_folder, assembly_dir, parts_fix, part_move))
-            kwargs.append(dict(num_proc=inner_num_proc, pose=np.eye(4), save_sdf=True, return_path=True, optimize_path=True, debug=0, render=False))
+        while len(parts_assembled) > 1:
+            tier = {}
 
-        for (action, path), ret_arg, _ in parallel_execute(check_assemblable_parallel, args, kwargs, num_proc=num_proc, return_args=True, show_progress=verbose, desc='check_assemblable'):
-            if action is not None:
-                part_move = ret_arg[-1]
-                parts_assembled.remove(part_move)
-                tier[part_move] = {'action': action, 'path': path}
+            args, kwargs = [], []
+            for part_move in parts_assembled:
+                parts_fix = parts_assembled.copy()
+                parts_fix.remove(part_move)
+                args.append((asset_folder, assembly_dir, parts_fix, part_move))
+                kwargs.append(dict(num_proc=inner_num_proc, pose=np.eye(4), save_sdf=True, return_path=True, optimize_path=True, debug=0, render=False, force_mag=force_mag))
+                
+            for (action, path), ret_arg, _ in parallel_execute(check_assemblable_parallel, args, kwargs, num_proc=num_proc, return_args=True, show_progress=verbose, desc='check_assemblable'):
+                if action is not None:
+                    part_move = ret_arg[-1]
+                    parts_assembled.remove(part_move)
+                    tier[part_move] = {'action': action, 'path': path}
 
-        if len(tier) == 0:
-            raise ValueError(f'[run_preced_plan] No parts in {parts_assembled} can be disassembled ({assembly_dir})')
-
-        if len(tier) > 1 and len(parts_assembled) == 0:
-            parts_on_ground = check_ground_collision(assembly_dir, list(tier.keys()))
-            assert len(parts_on_ground) > 0, f'No parts in {list(tier.keys())} touches the ground'
-            parts_floating = list(set(tier.keys()) - set(parts_on_ground))
-            tier_floating, tier_on_ground = {part: tier[part] for part in parts_floating}, {part: tier[part] for part in parts_on_ground}
-            if len(tier_floating) > 0:
-                tiers.append(tier_floating) # disassemble floating parts before base parts
-            tiers.append(tier_on_ground)
+            if len(tier) == 0:
+                if verbose:
+                    print(f'[run_preced_plan] No parts in {parts_assembled} can be disassembled ({assembly_dir}) with force {force_mag}')
+                success_plan = False
+                break
+            
+            if len(tier) > 1 and len(parts_assembled) == 0:
+                parts_on_ground = check_ground_collision(assembly_dir, list(tier.keys()))
+                assert len(parts_on_ground) > 0, f'No parts in {list(tier.keys())} touches the ground'
+                parts_floating = list(set(tier.keys()) - set(parts_on_ground))
+                tier_floating, tier_on_ground = {part: tier[part] for part in parts_floating}, {part: tier[part] for part in parts_on_ground}
+                if len(tier_floating) > 0:
+                    tiers.append(tier_floating) # disassemble floating parts before base parts
+                tiers.append(tier_on_ground)
+                if verbose:
+                    print(f'[run_preced_plan] precedence tier: {list(tier_floating.keys())}')
+                    print(f'[run_preced_plan] precedence tier: {list(tier_on_ground.keys())}')
+            else:
+                tiers.append(tier)
+                if verbose:
+                    print(f'[run_preced_plan] precedence tier: {list(tier.keys())}')
+                    
+        if success_plan:
             if verbose:
-                print(f'[run_preced_plan] precedence tier: {list(tier_floating.keys())}')
-                print(f'[run_preced_plan] precedence tier: {list(tier_on_ground.keys())}')
-        else:
-            tiers.append(tier)
-            if verbose:
-                print(f'[run_preced_plan] precedence tier: {list(tier.keys())}')
+                print(f'[run_preced_plan] Successfully planned precedence with force_mag = {force_mag}')
+            break
+            
+    if not success_plan:
+        raise ValueError(f'[run_preced_plan] No parts can be disassembled even with max force ({assembly_dir})')
     
     '''
     Convert precedence tiers to graph
