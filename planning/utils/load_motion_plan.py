@@ -19,7 +19,7 @@ from planning.robot.geometry import get_gripper_finger_states, get_gripper_base_
 from planning.robot.util_arm import get_arm_chain, get_gripper_pos_quat_from_arm_q, get_gripper_path_from_arm_path
 from planning.robot.sim_string import get_arm_joints
 from planning.run_motion_plan import OPEN_RATIO_REST
-from rendering.render_motion_plan import create_assembly_dualarm_fixture_xml
+from planning.utils.render_fixture import create_assembly_singlearm_fixture_xml
 
 
 def get_camera_option(option):
@@ -82,6 +82,7 @@ def load_motion_plan(assembly_dir, log_dir):
     with open(grasps_path, 'rb') as fp:
         grasps = pickle.load(fp)
     arm_type, gripper_type, has_ft_sensor = grasps['arm'], grasps['gripper'], grasps['ft_sensor']
+    has_ft_sensor_move = bool(has_ft_sensor.get('move', False))
 
     part_ids = load_part_ids(assembly_dir)
     num_parts = len(part_ids)
@@ -90,15 +91,14 @@ def load_motion_plan(assembly_dir, log_dir):
         motion = pickle.load(f)
 
     arm_chain_move = get_arm_chain(arm_type, 'move')
-    arm_chain_hold = get_arm_chain(arm_type, 'hold')
-    arm_chains = {'move': arm_chain_move, 'hold': arm_chain_hold}
+    arm_chains = {'move': arm_chain_move}
     arm_joints = get_arm_joints(arm_type)
     num_dof_arm = len(arm_joints)
 
     fixture_dir = os.path.join(log_dir, 'fixture')
     assert os.path.exists(fixture_dir)
 
-    xml_string = create_assembly_dualarm_fixture_xml(assembly_dir, fixture_dir, arm_chain_move, arm_chain_hold, gripper_type, has_ft_sensor)
+    xml_string = create_assembly_singlearm_fixture_xml(assembly_dir, fixture_dir, arm_chain_move, gripper_type, has_ft_sensor_move)
     asset_folder = os.path.join(project_base_dir, 'assets')
     sim = redmax.Simulation(xml_string, asset_folder)
 
@@ -109,25 +109,18 @@ def load_motion_plan(assembly_dir, log_dir):
     # set initial joint states
     for arm_joint_name, arm_joint_state in zip(arm_joints, arm_chain_move.rest_q):
         sim.set_joint_q_init(arm_joint_name + '_move', np.array([arm_joint_state]))
-    for arm_joint_name, arm_joint_state in zip(arm_joints, arm_chain_hold.rest_q):
-        sim.set_joint_q_init(arm_joint_name + '_hold', np.array([arm_joint_state]))
     finger_move_states = get_gripper_finger_states(gripper_type, OPEN_RATIO_REST, suffix='move')
     for finger_name, finger_state in finger_move_states.items():
         sim.set_joint_q_init(finger_name, np.array(finger_state))
-    finger_hold_states = get_gripper_finger_states(gripper_type, OPEN_RATIO_REST, suffix='hold')
     num_dof_finger = len(finger_move_states)
-    for finger_name, finger_state in finger_hold_states.items():
-        sim.set_joint_q_init(finger_name, np.array(finger_state))
     sim.reset(backward_flag=False)
 
     # degree of freedom mapping
-    assert sim.ndof_r == num_parts * 6 + 2 * (6 + num_dof_finger) + 2 * num_dof_arm
-    dof_map = {'part': {}, 'move': {'gripper': None, 'arm': None}, 'hold': {'gripper': None, 'arm': {}}}
+    assert sim.ndof_r == num_parts * 6 + (6 + num_dof_finger) + num_dof_arm
+    dof_map = {'part': {}, 'move': {'gripper': None, 'arm': None}}
     dof_map['part'] = {part_ids[i]: i * 6 for i in range(num_parts)}
     dof_map['move']['gripper'] = num_parts * 6
-    dof_map['hold']['gripper'] = dof_map['move']['gripper'] + 6 + num_dof_finger
-    dof_map['move']['arm'] = dof_map['hold']['gripper'] + 6 + num_dof_finger
-    dof_map['hold']['arm'] = dof_map['move']['arm'] + num_dof_arm
+    dof_map['move']['arm'] = dof_map['move']['gripper'] + 6 + num_dof_finger
 
     q_curr = sim.get_q()
 
@@ -135,6 +128,8 @@ def load_motion_plan(assembly_dir, log_dir):
         q_his = []
         motion_type, body_type, path, active_part, description = motion_step
         print(f'step {i + 1}', motion_type, body_type, active_part, description)
+        if motion_type != 'move':
+            raise ValueError(f'Unsupported motion type for single-arm pipeline: {motion_type}')
 
         arm_dof_start = dof_map[motion_type]['arm']
         arm_dof_end = arm_dof_start + num_dof_arm

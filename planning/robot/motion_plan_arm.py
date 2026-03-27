@@ -19,7 +19,6 @@ from planning.robot.geometry import load_arm_meshes, load_gripper_meshes, transf
 from utils.common import TimeStamp
 
 
-DUAL_ARM_COL_CHECK = True
 SELF_ARM_INTERSECT_CHECK = True
 MAX_LIN_SPEED = 5 # cm/s
 MAX_ANG_SPEED = 1 # rad/s
@@ -138,13 +137,10 @@ class ArmMotionPlanner: # NOTE: all input/output q is full unless specified acti
 
         self.arm_col_manager_buffered = trimesh.collision.CollisionManager()
         self.gripper_col_manager_buffered = trimesh.collision.CollisionManager()
-        self.other_col_manager_buffered = trimesh.collision.CollisionManager()
         for name, mesh in self.arm_meshes_buffered.items():
             self.arm_col_manager_buffered.add_object(name, mesh)
-            self.other_col_manager_buffered.add_object(name, mesh)
         for name, mesh in self.gripper_meshes_buffered.items():
             self.gripper_col_manager_buffered.add_object(name, mesh)
-            self.other_col_manager_buffered.add_object(name, mesh)
         
         self.ground_col_manager = trimesh.collision.CollisionManager()
         self.ground_col_manager_buffered = trimesh.collision.CollisionManager()
@@ -200,12 +196,6 @@ class ArmMotionPlanner: # NOTE: all input/output q is full unless specified acti
     def get_meshes_transforms_active(self, q, open_ratio, move_pickup_mesh, gripper_pickup_transform):
         return self.get_meshes_transforms(self.arm_chain.active_to_full(q), open_ratio, move_pickup_mesh, gripper_pickup_transform)
 
-    def get_meshes_transforms_other(self, arm_chain_other, q_other, open_ratio_other, has_ft_sensor_other):
-        arm_meshes_transforms = get_arm_meshes_transforms(self.arm_meshes, arm_chain_other, q_other)
-        gripper_pos, gripper_quat = get_gripper_pos_quat_from_arm_q(arm_chain_other, q_other, self.gripper_type, has_ft_sensor=has_ft_sensor_other)
-        gripper_meshes_transforms = get_gripper_meshes_transforms(self.gripper_type, self.gripper_meshes, gripper_pos, gripper_quat, np.eye(4), open_ratio_other)
-        return arm_meshes_transforms, gripper_meshes_transforms
-
     def apply_transforms_to_col_manager(self, col_manager, transforms):
         for name, mesh in transforms.items():
             col_manager.set_transform(name, mesh)
@@ -227,16 +217,13 @@ class ArmMotionPlanner: # NOTE: all input/output q is full unless specified acti
             meshes_viz.extend(list(meshes_viz_i.values()))
         trimesh.Scene(meshes_viz + list(other_meshes)).show()
 
-    def visualize_meshes(self, q, open_ratio, move_pickup_mesh=None, gripper_pickup_transform=None, still_meshes=None, other_arm_chain=None, other_q=None, other_open_ratio=None, other_has_ft_sensor=None, buffered=False):
+    def visualize_meshes(self, q, open_ratio, move_pickup_mesh=None, gripper_pickup_transform=None, still_meshes=None, buffered=False):
         arm_meshes_i, gripper_meshes_i, move_mesh_i = self.transform_meshes(q, open_ratio, move_pickup_mesh, gripper_pickup_transform, has_ft_sensor=self.has_ft_sensor, buffered=buffered)
         all_meshes = [*arm_meshes_i.values(), *gripper_meshes_i.values()]
         if move_mesh_i is not None:
             all_meshes.append(move_mesh_i)
         if still_meshes is not None:
             all_meshes.extend(still_meshes)
-        if other_arm_chain is not None:
-            arm_meshes_other_i, gripper_meshes_other_i, _ = self.transform_meshes(other_q, other_open_ratio, arm_chain=other_arm_chain, has_ft_sensor=other_has_ft_sensor, buffered=buffered)
-            all_meshes.extend([*arm_meshes_other_i.values(), *gripper_meshes_other_i.values()])
         # if self.box_mesh is not None:
         #     all_meshes.append(self.box_mesh)
         trimesh.Scene(all_meshes).show()
@@ -244,7 +231,7 @@ class ArmMotionPlanner: # NOTE: all input/output q is full unless specified acti
     def visualize_meshes_active(self, q, *args, **kwargs):
         return self.visualize_meshes(self.arm_chain.active_to_full(q), *args, **kwargs)
 
-    def get_fns(self, move_pickup_mesh, gripper_pickup_transform, still_meshes, open_ratio, arm_chain_other=None, arm_q_other=None, open_ratio_other=None, has_ft_sensor_other=False, buffered=True, verbose=False):
+    def get_fns(self, move_pickup_mesh, gripper_pickup_transform, still_meshes, open_ratio, buffered=True, verbose=False):
 
         # move part collision manager
         if move_pickup_mesh is not None:
@@ -261,16 +248,6 @@ class ArmMotionPlanner: # NOTE: all input/output q is full unless specified acti
         part_col_manager_buffered = trimesh.collision.CollisionManager()
         for idx, mesh in enumerate(still_meshes_buffered):
             part_col_manager_buffered.add_object(f'part_still_{idx}', mesh)
-
-        # other arm collision manager
-        if arm_chain_other is not None and DUAL_ARM_COL_CHECK:
-            assert arm_q_other is not None and open_ratio_other is not None
-            arm_transforms_other, gripper_transforms_other = self.get_meshes_transforms_other(arm_chain_other, arm_q_other, open_ratio_other, has_ft_sensor_other)
-            self.apply_transforms_to_col_manager(self.other_col_manager_buffered, arm_transforms_other)
-            self.apply_transforms_to_col_manager(self.other_col_manager_buffered, gripper_transforms_other)
-            other_col_manager_buffered = self.other_col_manager_buffered
-        else:
-            other_col_manager_buffered = None
 
         # consider gripper base offset in distance function
         tcp_offset = get_gripper_grasp_base_offset(self.gripper_type, open_ratio)
@@ -365,15 +342,6 @@ class ArmMotionPlanner: # NOTE: all input/output q is full unless specified acti
                         print('collision detected: arm self-intersection')
                     return True
 
-            # check dual-arm collision
-            if other_col_manager_buffered is not None:
-                if other_col_manager_buffered.in_collision_other(self.arm_col_manager_buffered) or \
-                    other_col_manager_buffered.in_collision_other(self.gripper_col_manager_buffered) or \
-                    (move_col_manager is not None and other_col_manager_buffered.in_collision_other(move_col_manager)):
-                    if verbose:
-                        print('collision detected: dual-arm')
-                    return True
-
             if verbose:
                 print('no collision detected')
 
@@ -402,11 +370,11 @@ class ArmMotionPlanner: # NOTE: all input/output q is full unless specified acti
         q, success = self.arm_chain.inverse_kinematics(pos, ori, orientation_mode='all', initial_position=q_init, n_restart=n_restart, optimizer=optimizer, regularization_parameter=regularization_parameter)
         return q if success else None
 
-    def inverse_kinematics_collision_free_with_grasp(self, pos, ori, move_pickup_mesh, gripper_pickup_transform, still_meshes, open_ratio, q_init=None, arm_chain_other=None, arm_q_other=None, open_ratio_other=None, has_ft_sensor_other=False, n_restart=3, n_restart_inner=None, optimizer=None, regularization_parameter=None, verbose=False):
+    def inverse_kinematics_collision_free_with_grasp(self, pos, ori, move_pickup_mesh, gripper_pickup_transform, still_meshes, open_ratio, q_init=None, n_restart=3, n_restart_inner=None, optimizer=None, regularization_parameter=None, verbose=False):
         if optimizer is None: optimizer = self.optimizer
         success = False
         n_trial = 0
-        _, _, _, collision_fn = self.get_fns(move_pickup_mesh, gripper_pickup_transform, still_meshes, open_ratio, arm_chain_other=arm_chain_other, arm_q_other=arm_q_other, open_ratio_other=open_ratio_other, has_ft_sensor_other=has_ft_sensor_other, verbose=False)
+        _, _, _, collision_fn = self.get_fns(move_pickup_mesh, gripper_pickup_transform, still_meshes, open_ratio, verbose=False)
         while not success and n_trial < n_restart:
             q = self.inverse_kinematics(pos, ori, q_init=q_init, n_restart=n_restart_inner, optimizer=optimizer, regularization_parameter=regularization_parameter)
             if q is not None:
@@ -421,9 +389,9 @@ class ArmMotionPlanner: # NOTE: all input/output q is full unless specified acti
             q_init = self.arm_chain.sample_joint_angles()
         return q if success else None
 
-    def inverse_kinematics_collision_free(self, pos, ori, part_meshes, open_ratio, q_init=None, arm_chain_other=None, arm_q_other=None, open_ratio_other=None, has_ft_sensor_other=False, n_restart=3, n_restart_inner=None, optimizer=None, regularization_parameter=None, verbose=False):
+    def inverse_kinematics_collision_free(self, pos, ori, part_meshes, open_ratio, q_init=None, n_restart=3, n_restart_inner=None, optimizer=None, regularization_parameter=None, verbose=False):
         if optimizer is None: optimizer = self.optimizer
-        return self.inverse_kinematics_collision_free_with_grasp(pos, ori, None, None, part_meshes, open_ratio, q_init, arm_chain_other, arm_q_other, open_ratio_other, has_ft_sensor_other, n_restart, n_restart_inner, optimizer, regularization_parameter, verbose)
+        return self.inverse_kinematics_collision_free_with_grasp(pos, ori, None, None, part_meshes, open_ratio, q_init, n_restart, n_restart_inner, optimizer, regularization_parameter, verbose)
 
     def plan_path_retract(self, q, collision_fn, retract, retract_delta):
         q_retract = q.copy()
@@ -437,7 +405,7 @@ class ArmMotionPlanner: # NOTE: all input/output q is full unless specified acti
             path_retract.append(q_retract)
         return path_retract
     
-    def plan_path_with_grasp(self, q_start, q_goal, move_pickup_mesh, gripper_pickup_transform, still_meshes, open_ratio, arm_chain_other=None, arm_q_other=None, open_ratio_other=None, has_ft_sensor_other=False, retract_start=None, retract_goal=None, retract_delta=0.5, max_speed=None, verbose=False):
+    def plan_path_with_grasp(self, q_start, q_goal, move_pickup_mesh, gripper_pickup_transform, still_meshes, open_ratio, retract_start=None, retract_goal=None, retract_delta=0.5, max_speed=None, verbose=False):
         '''
         Plan arm reaching with moving part in held and a single gripper open ratio
         ----------------------------------
@@ -447,7 +415,7 @@ class ArmMotionPlanner: # NOTE: all input/output q is full unless specified acti
         still_meshes: list of still meshes
         open_ratio: open ratio of gripper
         '''
-        distance_fn, sample_fn, extend_fn, collision_fn = self.get_fns(move_pickup_mesh, gripper_pickup_transform, still_meshes, open_ratio, arm_chain_other=arm_chain_other, arm_q_other=arm_q_other, open_ratio_other=open_ratio_other, has_ft_sensor_other=has_ft_sensor_other, verbose=False)
+        distance_fn, sample_fn, extend_fn, collision_fn = self.get_fns(move_pickup_mesh, gripper_pickup_transform, still_meshes, open_ratio, verbose=False)
         collision_fn_unbuffered = lambda q: collision_fn(q, buffered=False, move_ground_buffer=False)
 
         path_start_retract = []
@@ -456,14 +424,14 @@ class ArmMotionPlanner: # NOTE: all input/output q is full unless specified acti
             if retract_start is None:
                 if verbose:
                     self.stamp.print('[plan_path_with_grasp] start is in collision')
-                    self.visualize_meshes(q_start, open_ratio, move_pickup_mesh, gripper_pickup_transform, still_meshes, arm_chain_other, arm_q_other, open_ratio_other, has_ft_sensor_other, buffered=True)
+                    self.visualize_meshes(q_start, open_ratio, move_pickup_mesh, gripper_pickup_transform, still_meshes, buffered=True)
                 assert not collision_fn_unbuffered(q_start_active)
             else:
                 path_start_retract = self.plan_path_retract(q_start, collision_fn, retract_start, retract_delta)
                 if path_start_retract is None:
                     if verbose:
                         self.stamp.print('[plan_path_with_grasp] failed to plan start retract', retract_start)
-                        self.visualize_meshes(q_start, open_ratio, move_pickup_mesh, gripper_pickup_transform, still_meshes, arm_chain_other, arm_q_other, open_ratio_other, has_ft_sensor_other, buffered=True)
+                        self.visualize_meshes(q_start, open_ratio, move_pickup_mesh, gripper_pickup_transform, still_meshes, buffered=True)
                     path_start_retract = []
                 else:
                     path_start_retract = [self.arm_chain.active_from_full(q) for q in path_start_retract]
@@ -476,14 +444,14 @@ class ArmMotionPlanner: # NOTE: all input/output q is full unless specified acti
             if retract_goal is None:
                 if verbose:
                     self.stamp.print('[plan_path_with_grasp] goal is in collision')
-                    self.visualize_meshes(q_goal, open_ratio, move_pickup_mesh, gripper_pickup_transform, still_meshes, arm_chain_other, arm_q_other, open_ratio_other, has_ft_sensor_other, buffered=True)
+                    self.visualize_meshes(q_goal, open_ratio, move_pickup_mesh, gripper_pickup_transform, still_meshes, buffered=True)
                 assert not collision_fn_unbuffered(q_goal_active)
             else:
                 path_goal_retract = self.plan_path_retract(q_goal, collision_fn, retract_goal, retract_delta)
                 if path_goal_retract is None:
                     if verbose:
                         self.stamp.print('[plan_path_with_grasp] failed to plan goal retract', retract_goal)
-                        self.visualize_meshes(q_goal, open_ratio, move_pickup_mesh, gripper_pickup_transform, still_meshes, arm_chain_other, arm_q_other, open_ratio_other, has_ft_sensor_other, buffered=True)
+                        self.visualize_meshes(q_goal, open_ratio, move_pickup_mesh, gripper_pickup_transform, still_meshes, buffered=True)
                     path_goal_retract = []
                 else:
                     path_goal_retract = [self.arm_chain.active_from_full(q) for q in path_goal_retract]
@@ -502,8 +470,8 @@ class ArmMotionPlanner: # NOTE: all input/output q is full unless specified acti
         if path is None:
             if verbose:
                 self.stamp.print('[plan_path_with_grasp] failed to plan path')
-                self.visualize_meshes(q_start, open_ratio, move_pickup_mesh, gripper_pickup_transform, still_meshes, arm_chain_other, arm_q_other, open_ratio_other, has_ft_sensor_other, buffered=True)
-                self.visualize_meshes(q_goal, open_ratio, move_pickup_mesh, gripper_pickup_transform, still_meshes, arm_chain_other, arm_q_other, open_ratio_other, has_ft_sensor_other, buffered=True)
+                self.visualize_meshes(q_start, open_ratio, move_pickup_mesh, gripper_pickup_transform, still_meshes, buffered=True)
+                self.visualize_meshes(q_goal, open_ratio, move_pickup_mesh, gripper_pickup_transform, still_meshes, buffered=True)
             return None
         if verbose: self.stamp.print(f'[plan_path_with_grasp] path planned (len: {len(path)})')
         
@@ -512,10 +480,13 @@ class ArmMotionPlanner: # NOTE: all input/output q is full unless specified acti
 
         if verbose: self.stamp.print(f'[plan_path_with_grasp] path smoothed (len: {len(path)})')
 
-        in_collision = False
-        for q in path:
-            if collision_fn_new(q):
-                in_collision = True
+        buffered_collision_flags = [collision_fn_new(q) for q in path]
+        buffered_collision_any = any(buffered_collision_flags)
+        buffered_collision_internal = any(buffered_collision_flags[1:-1]) if len(buffered_collision_flags) > 2 else False
+
+        hard_collision_flags = [collision_fn(q, buffered=False, move_ground_buffer=False) for q in path]
+        hard_collision_any = any(hard_collision_flags)
+        hard_collision_internal = any(hard_collision_flags[1:-1]) if len(hard_collision_flags) > 2 else False
 
         if len(path_start_retract) > 0:
             path_start_retract = interpolate_arm_path(self.arm_type, path_start_retract, distance_fn, max_lin_speed=max_speed / 3).tolist()
@@ -523,25 +494,33 @@ class ArmMotionPlanner: # NOTE: all input/output q is full unless specified acti
             path_goal_retract = interpolate_arm_path(self.arm_type, path_goal_retract, distance_fn, max_lin_speed=max_speed / 3).tolist()
         path = interpolate_arm_path(self.arm_type, path, distance_fn, max_lin_speed=max_speed).tolist()
         path = path_start_retract + path + path_goal_retract[::-1]
-        if verbose: self.stamp.print(f'[plan_path_with_grasp] path interpolated (len: {len(path)}, collision: {in_collision})')
+
+        if verbose:
+            self.stamp.print(
+                f'[plan_path_with_grasp] path interpolated '
+                f'(len: {len(path)}, '
+                f'buffered_collision_any: {buffered_collision_any}, '
+                f'buffered_collision_internal: {buffered_collision_internal}, '
+                f'hard_collision_any: {hard_collision_any}, '
+                f'hard_collision_internal: {hard_collision_internal})'
+            )
 
         path = [self.arm_chain.active_to_full(q) for q in path]
         return path
 
-    def plan_path(self, q_start, q_goal, part_meshes, open_ratio, arm_chain_other=None, arm_q_other=None, open_ratio_other=None, has_ft_sensor_other=False, retract_start=None, retract_goal=None, retract_delta=0.5, max_speed=None, verbose=False):
+    def plan_path(self, q_start, q_goal, part_meshes, open_ratio, retract_start=None, retract_goal=None, retract_delta=0.5, max_speed=None, verbose=False):
         '''
         Plan arm reaching/retracting with no part in held
         '''
-        return self.plan_path_with_grasp(q_start, q_goal, move_pickup_mesh=None, gripper_pickup_transform=None, still_meshes=part_meshes, open_ratio=open_ratio, 
-                                         arm_chain_other=arm_chain_other, arm_q_other=arm_q_other, open_ratio_other=open_ratio_other, has_ft_sensor_other=has_ft_sensor_other, 
+        return self.plan_path_with_grasp(q_start, q_goal, move_pickup_mesh=None, gripper_pickup_transform=None, still_meshes=part_meshes, open_ratio=open_ratio,
                                          retract_start=retract_start, retract_goal=retract_goal, retract_delta=retract_delta, max_speed=max_speed, verbose=verbose)
     
-    def plan_path_switch(self, q_start, q_goal, part_meshes, open_ratio, open_ratio_next, arm_chain_other=None, arm_q_other=None, open_ratio_other=None, has_ft_sensor_other=False, retract_start=None, retract_goal=None, retract_delta=0.5, max_speed=None, verbose=False):
+    def plan_path_switch(self, q_start, q_goal, part_meshes, open_ratio, open_ratio_next, retract_start=None, retract_goal=None, retract_delta=0.5, max_speed=None, verbose=False):
         '''
         Plan arm switching with no part in held
         '''
-        distance_fn_start, _, _, collision_fn_start = self.get_fns(None, None, part_meshes, open_ratio, arm_chain_other=arm_chain_other, arm_q_other=arm_q_other, open_ratio_other=open_ratio_other, has_ft_sensor_other=has_ft_sensor_other, verbose=False)
-        distance_fn_goal, _, _, collision_fn_goal = self.get_fns(None, None, part_meshes, open_ratio_next, arm_chain_other=arm_chain_other, arm_q_other=arm_q_other, open_ratio_other=open_ratio_other, has_ft_sensor_other=has_ft_sensor_other, verbose=False)
+        distance_fn_start, _, _, collision_fn_start = self.get_fns(None, None, part_meshes, open_ratio, verbose=False)
+        distance_fn_goal, _, _, collision_fn_goal = self.get_fns(None, None, part_meshes, open_ratio_next, verbose=False)
         
         path_start_retract = self.plan_path_retract(q_start, collision_fn_start, retract_start, retract_delta)
         if path_start_retract is None:
@@ -584,8 +563,7 @@ class ArmMotionPlanner: # NOTE: all input/output q is full unless specified acti
                 path_start_retract += path_start_retract_extra[1:]
                 q_start_retract = path_start_retract[-1]
 
-        path = self.plan_path(q_start_retract, q_goal_retract, part_meshes, open_ratio=open_ratio_transport, 
-                                         arm_chain_other=arm_chain_other, arm_q_other=arm_q_other, open_ratio_other=open_ratio_other, has_ft_sensor_other=has_ft_sensor_other, 
+        path = self.plan_path(q_start_retract, q_goal_retract, part_meshes, open_ratio=open_ratio_transport,
                                          retract_start=None, retract_goal=None, retract_delta=None, max_speed=max_speed, verbose=verbose)
         if path is None:
             return None, None

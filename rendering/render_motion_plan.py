@@ -14,7 +14,7 @@ import json
 import pickle
 
 from utils.renderer import SimRenderer
-from assets.load import load_part_ids
+from assets.load import load_part_ids, load_pos_quat_dict
 from assets.transform import get_transform_matrix, get_pos_euler_from_transform_matrix, q_to_pos_quat
 from planning.robot.geometry import get_gripper_finger_states, get_gripper_base_name
 from planning.robot.util_arm import get_arm_chain, get_gripper_pos_quat_from_arm_q, get_gripper_path_from_arm_path
@@ -22,20 +22,26 @@ from planning.robot.sim_string import arr_to_str, get_color, get_gripper_string,
 from planning.run_motion_plan import OPEN_RATIO_REST
 
 
-def create_assembly_dualarm_fixture_xml(assembly_dir, fixture_dir, arm_chain_move, arm_chain_hold, gripper_type, has_ft_sensor, timestep=1e-3):
+def create_assembly_singlearm_fixture_xml(assembly_dir, fixture_dir, arm_chain_move, gripper_type, has_ft_sensor, timestep=1e-3):
     arm_quat_move = R.from_euler('xyz', arm_chain_move.base_euler).as_quat()[[3, 0, 1, 2]]
-    arm_quat_hold = R.from_euler('xyz', arm_chain_hold.base_euler).as_quat()[[3, 0, 1, 2]]
     rest_q_move = arm_chain_move.active_to_full(arm_chain_move.rest_q)
-    rest_q_hold = arm_chain_hold.active_to_full(arm_chain_hold.rest_q)
-    gripper_pos_move, gripper_quat_move = get_gripper_pos_quat_from_arm_q(arm_chain_move, rest_q_move, gripper_type, has_ft_sensor=has_ft_sensor['move'])
-    gripper_pos_hold, gripper_quat_hold = get_gripper_pos_quat_from_arm_q(arm_chain_hold, rest_q_hold, gripper_type, has_ft_sensor=has_ft_sensor['hold'])
+    has_ft_sensor_move = has_ft_sensor.get('move', False)
+    gripper_pos_move, gripper_quat_move = get_gripper_pos_quat_from_arm_q(arm_chain_move, rest_q_move, gripper_type, has_ft_sensor=has_ft_sensor_move)
     arm_type = arm_chain_move.arm_type # NOTE: assume move and hold have the same arm type
     # board_quat = "0.7073883 0 0 0.7068252" if arm_type == 'panda' else "1 0 0 0"
     board_quat = "0.7073883 0 0 0.7068252"
+    from planning.robot.workcell import get_assembly_center
+    part_pos_dict_final, part_quat_dict_final = load_pos_quat_dict(assembly_dir, 'final')
+    part_pos_dict_final = {k: v + get_assembly_center(arm_type) for k, v in part_pos_dict_final.items()}
     with open(os.path.join(fixture_dir, 'pickup.json'), 'r') as f:
         part_pickup_pose = json.load(f)
+    for part_id in load_part_ids(assembly_dir):
+        if part_id not in part_pickup_pose:
+            pos, quat = part_pos_dict_final[part_id], part_quat_dict_final[part_id]
+            euler = R.from_quat(quat[[1, 2, 3, 0]]).as_euler('xyz').tolist()
+            part_pickup_pose[part_id] = pos + euler
     string = f'''
-<redmax model="dual_gripper_arm">
+<redmax model="single_gripper_arm">
 <option integrator="BDF1" timestep="{timestep}" gravity="0. 0. 1e-12"/>
 <ground pos="0 0 -1.0" normal="0 0 1"/>
 '''
@@ -65,10 +71,8 @@ def create_assembly_dualarm_fixture_xml(assembly_dir, fixture_dir, arm_chain_mov
     </link>
 </robot>
 '''
-    string += get_gripper_string(gripper_type, gripper_pos_move, gripper_quat_move, fixed=False, has_ft_sensor=has_ft_sensor['move'], suffix='move')
-    string += get_gripper_string(gripper_type, gripper_pos_hold, gripper_quat_hold, fixed=False, has_ft_sensor=has_ft_sensor['hold'], suffix='hold')
+    string += get_gripper_string(gripper_type, gripper_pos_move, gripper_quat_move, fixed=False, has_ft_sensor=has_ft_sensor_move, suffix='move')
     string += get_arm_string(arm_chain_move.arm_type, arm_chain_move.base_pos, arm_quat_move, suffix='move')
-    string += get_arm_string(arm_chain_hold.arm_type, arm_chain_hold.base_pos, arm_quat_hold, suffix='hold')
     string += f'''
 </redmax>
     '''
@@ -113,8 +117,7 @@ def render_motion_plan(assembly_dir, log_dir, record_path=None, make_gif=False, 
         motion = pickle.load(fp)
 
     arm_chain_move = get_arm_chain(arm_type, 'move')
-    arm_chain_hold = get_arm_chain(arm_type, 'hold')
-    arm_chains = {'move': arm_chain_move, 'hold': arm_chain_hold}
+    arm_chains = {'move': arm_chain_move}
     arm_joints = get_arm_joints(arm_type)
     num_dof_arm = len(arm_joints)
 
@@ -122,8 +125,8 @@ def render_motion_plan(assembly_dir, log_dir, record_path=None, make_gif=False, 
     asset_folder = os.path.join(project_base_dir, './assets')
 
     # initialize simulation
-    xml_string = create_assembly_dualarm_fixture_xml(assembly_dir, fixture_dir, arm_chain_move, arm_chain_hold, gripper_type, has_ft_sensor)
-    sim = redmax.Simulation(xml_string, asset_folder) # order: parts, gripper move, gripper hold, arm move, arm hold
+    xml_string = create_assembly_singlearm_fixture_xml(assembly_dir, fixture_dir, arm_chain_move, gripper_type, has_ft_sensor)
+    sim = redmax.Simulation(xml_string, asset_folder) # order: parts, gripper move, arm move
 
     if camera_lookat is not None:
         sim.viewer_options.camera_lookat = camera_lookat
@@ -135,38 +138,33 @@ def render_motion_plan(assembly_dir, log_dir, record_path=None, make_gif=False, 
     # set initial joint states
     for arm_joint_name, arm_joint_state in zip(arm_joints, arm_chain_move.rest_q):
         sim.set_joint_q_init(arm_joint_name + '_move', np.array([arm_joint_state]))
-    for arm_joint_name, arm_joint_state in zip(arm_joints, arm_chain_hold.rest_q):
-        sim.set_joint_q_init(arm_joint_name + '_hold', np.array([arm_joint_state]))
+
     finger_move_states = get_gripper_finger_states(gripper_type, OPEN_RATIO_REST, suffix='move')
     for finger_name, finger_state in finger_move_states.items():
         sim.set_joint_q_init(finger_name, np.array(finger_state))
-    finger_hold_states = get_gripper_finger_states(gripper_type, OPEN_RATIO_REST, suffix='hold')
     num_dof_finger = len(finger_move_states)
-    for finger_name, finger_state in finger_hold_states.items():
-        sim.set_joint_q_init(finger_name, np.array(finger_state))
     sim.reset(backward_flag=False)
 
     # degree of freedom mapping
-    assert sim.ndof_r == num_parts * 6 + 2 * (6 + num_dof_finger) + 2 * num_dof_arm
-    dof_map = {'part': {}, 'move': {'gripper': None, 'arm': None}, 'hold': {'gripper': None, 'arm': {}}}
+    # assert sim.ndof_r == num_parts * 6 + 1 * (6 + num_dof_finger) + 1 * num_dof_arm
+    dof_map = {'part': {}, 'move': {'gripper': None, 'arm': None}}
     dof_map['part'] = {part_ids[i]: i * 6 for i in range(num_parts)}
     dof_map['move']['gripper'] = num_parts * 6
-    dof_map['hold']['gripper'] = dof_map['move']['gripper'] + 6 + num_dof_finger
-    dof_map['move']['arm'] = dof_map['hold']['gripper'] + 6 + num_dof_finger
-    dof_map['hold']['arm'] = dof_map['move']['arm'] + num_dof_arm
+    dof_map['move']['arm'] = dof_map['move']['gripper'] + 6 + num_dof_finger
 
     q_curr = sim.get_q()
     q_his = [q_curr]
 
     for motion_step in motion:
         motion_type, body_type, path, active_part, description = motion_step
+        if motion_type == 'hold': continue
         # print(motion_type, body_type, path is not None, active_part, description)
         assert path is not None
 
         if body_type == 'arm':
             arm_path_local = path
             arm_path = [arm_chains[motion_type].active_to_full(arm_state) for arm_state in arm_path_local]
-            gripper_path = get_gripper_path_from_arm_path(arm_chains[motion_type], arm_path, gripper_type, has_ft_sensor=has_ft_sensor[motion_type])
+            gripper_path = get_gripper_path_from_arm_path(arm_chains[motion_type], arm_path, gripper_type, has_ft_sensor=has_ft_sensor.get(motion_type, False))
             gripper_base_name = get_gripper_base_name(gripper_type, suffix=motion_type)
             gripper_path_local = [sim.get_joint_q_from_qm(gripper_base_name, gripper_state) for gripper_state in gripper_path]
             arm_dof_start = dof_map[motion_type]['arm']

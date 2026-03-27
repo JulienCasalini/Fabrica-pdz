@@ -234,6 +234,11 @@ def render_traj(assembly_dir, log_dir, record_path, interval, keep_img, verbose=
 
         for shape_name, shape_list in all_shapes.items():
 
+            if shape_name not in body_matrices:
+                for shape in shape_list:
+                    shape.hide()
+                continue
+
             body_matrix = body_matrices[shape_name]
             R = body_matrix[:3, :3]
             t = body_matrix[:3, 3] * scale

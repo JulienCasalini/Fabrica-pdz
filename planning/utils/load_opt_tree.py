@@ -76,7 +76,6 @@ def load_opt_tree(assembly_dir, log_dir):
     parts = list(grasps.keys())
     for part in parts: # convert list to dict for faster search
         grasps[part]['move'] = {grasp[0].grasp_id: grasp for grasp in grasps[part]['move']}
-        grasps[part]['hold'] = {grasp.grasp_id: grasp for grasp in grasps[part]['hold']}
 
     opt_tree_path = os.path.join(log_dir, 'tree_opt.pkl')
     with open(opt_tree_path, 'rb') as f:
@@ -90,15 +89,12 @@ def load_opt_tree(assembly_dir, log_dir):
         assert len(children_nodes) == 1
         child_node = children_nodes[0]
         edge_info = opt_tree.edges[parent_node, child_node]
-        move_part, hold_part = edge_info['move_part'], edge_info['hold_part']
-        move_grasp_id, hold_grasp_id = edge_info['move_grasp_id'], edge_info['hold_grasp_id']
-        print(f'move part: {move_part}, hold part: {hold_part}, move grasp id: {move_grasp_id}, hold grasp id: {hold_grasp_id}')
-        move_grasp, hold_grasp = grasps[move_part]['move'][move_grasp_id], grasps[hold_part]['hold'][hold_grasp_id]
-        # print(f'move grasp area: {move_grasp[0].contact_area}, hold grasp area: {hold_grasp.contact_area}')
+        move_part = edge_info['move_part']
+        move_grasp_id = edge_info['move_grasp_id']
+        print(f'move part: {move_part}, move grasp id: {move_grasp_id}')
+        move_grasp = grasps[move_part]['move'][move_grasp_id]
         move_area = compute_contact_area(part_meshes, part_final_transforms, gripper_type, gripper_meshes, move_grasp[0], move_part)
-        hold_area = compute_contact_area(part_meshes, part_final_transforms, gripper_type, gripper_meshes, hold_grasp, hold_part)
-        print(f'move grasp area: {move_area}, hold grasp area: {hold_area}')
-        # print(f'move part area: {assembly[move_part]["mesh"].area}, hold part area: {assembly[hold_part]["mesh"].area}')
+        print(f'move grasp area: {move_area}')
         print(f'move grasp score: {get_move_grasp_score(G_preced, move_grasp[0])}')
         parent_node = child_node
 

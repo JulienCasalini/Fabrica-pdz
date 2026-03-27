@@ -30,8 +30,7 @@ class Grasp:
         self.arm_paths_pre = arm_paths_pre # [(arm_path, in_grasp), ...]
         self.arm_paths_post = arm_paths_post # [(arm_path, in_grasp), ...]
         self.parts_in_collision = [] # for single arm
-        self.parts_in_collision_move = [] # for move grasp in dual arm
-        self.parts_in_collision_hold = {'move': [], 'fix': []} # for hold grasp in dual arm
+        self.parts_in_collision_move = []
         self.pos_retract = None
         self.arm_q_retract = None
         self.contact_points = None

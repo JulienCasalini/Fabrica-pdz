@@ -10,7 +10,7 @@ from .ik.chain import Chain
 
 from assets.transform import get_transform_matrix_quat, get_pos_euler_from_transform_matrix
 from planning.robot.geometry import get_ft_sensor_spec, get_gripper_basis_directions
-from planning.robot.workcell import get_move_arm_pos, get_move_arm_euler, get_hold_arm_pos, get_hold_arm_euler
+from planning.robot.workcell import get_move_arm_pos, get_move_arm_euler
 
 
 def get_xarm7_arm_chain(base_pos, base_euler, reduced_limit=0.0):
@@ -35,16 +35,13 @@ def get_ur5e_arm_chain(base_pos, base_euler, reduced_limit=0.0):
     return chain
 
 
-def get_arm_chain(arm_type, motion_type=None, base_pos=None, base_euler=None, reduced_limit=0.0):
+def get_arm_chain(arm_type, motion_type=None, base_pos=None, base_euler=None, reduced_limit=0.0) -> Chain:
 
     # get base position and orientation
     if motion_type is not None:
         if motion_type == 'move':
             if base_pos is None: base_pos = get_move_arm_pos(arm_type)
             if base_euler is None: base_euler = get_move_arm_euler()
-        elif motion_type == 'hold':
-            if base_pos is None: base_pos = get_hold_arm_pos(arm_type)
-            if base_euler is None: base_euler = get_hold_arm_euler()
         else:
             raise ValueError('Unknown motion type: {}'.format(motion_type))
     else:
@@ -69,8 +66,6 @@ def get_arm_chain(arm_type, motion_type=None, base_pos=None, base_euler=None, re
         pass
     elif motion_type == 'move':
         first_link.bounds = (first_link.bounds[0], min(first_link.bounds[1], 0.5))
-    elif motion_type == 'hold':
-        first_link.bounds = (max(first_link.bounds[0], -0.5), first_link.bounds[1])
     else:
         raise ValueError('Unknown motion type: {}'.format(motion_type))
     

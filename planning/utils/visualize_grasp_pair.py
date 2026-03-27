@@ -25,18 +25,19 @@ def render(arm_type, gripper_type, arm_meshes, gripper_meshes, object_meshes, gr
     trimesh.Scene(render_meshes).show()
 
 
-def visualize_grasp_pair(assembly_dir, log_dir, part_move, part_hold, grasp_move_id=None, grasp_hold_id=None):
+def visualize_grasp_pair(assembly_dir, log_dir, part_a, part_b, grasp_a_id=None, grasp_b_id=None):
     part_col_manager = trimesh.collision.CollisionManager()
-    move_gripper_col_manager = trimesh.collision.CollisionManager()
-    hold_gripper_col_manager = trimesh.collision.CollisionManager()
+    gripper_a_col_manager = trimesh.collision.CollisionManager()
+    gripper_b_col_manager = trimesh.collision.CollisionManager()
 
     asset_folder = os.path.join(project_base_dir, './assets')
 
     with open(os.path.join(log_dir, 'grasps.pkl'), 'rb') as fp:
         grasps_data = pickle.load(fp)
-    gripper_type, arm_type, has_ft_sensor = grasps_data['gripper'], grasps_data['arm'], grasps_data['ft_sensor']
+    gripper_type, arm_type = grasps_data['gripper'], grasps_data['arm']
     arm_meshes = load_arm_meshes(arm_type, asset_folder)
-    gripper_meshes = load_gripper_meshes(gripper_type, asset_folder, has_ft_sensor=has_ft_sensor['move'] and has_ft_sensor['hold']) # NOTE: has_ft_sensor is not exactly right
+    has_ft_sensor_move = bool(grasps_data.get('ft_sensor', {}).get('move', False))
+    gripper_meshes = load_gripper_meshes(gripper_type, asset_folder, has_ft_sensor=has_ft_sensor_move)
     gripper_meshes = get_buffered_gripper_meshes(gripper_type, gripper_meshes)
     
     part_meshes_final = load_part_meshes(assembly_dir, transform='final')
@@ -45,46 +46,31 @@ def visualize_grasp_pair(assembly_dir, log_dir, part_move, part_hold, grasp_move
         part_col_manager.add_object(part_name, part_mesh)
 
     for gripper_name, gripper_mesh in gripper_meshes.items():
-        move_gripper_col_manager.add_object(gripper_name + '_move', gripper_mesh)
-        hold_gripper_col_manager.add_object(gripper_name + '_hold', gripper_mesh)
+        gripper_a_col_manager.add_object(gripper_name + '_a', gripper_mesh)
+        gripper_b_col_manager.add_object(gripper_name + '_b', gripper_mesh)
 
     grasps = grasps_data['grasps']
-    grasp_id_pairs = grasps_data['grasp_id_pairs'][(part_move, part_hold)]
-
-    grasps_move = {grasp[0].grasp_id: grasp for grasp in grasps[part_move]['move']}
-    grasps_hold = {grasp.grasp_id: grasp for grasp in grasps[part_hold]['hold']}
+    grasps_a = {grasp[0].grasp_id: grasp for grasp in grasps[part_a]['move']}
+    grasps_b = {grasp[0].grasp_id: grasp for grasp in grasps[part_b]['move']}
 
     while True:
-        grasp_move_id_curr = np.random.choice(list(grasps_move.keys())) if grasp_move_id is None else grasp_move_id
-        grasp_hold_id_curr = np.random.choice(list(grasps_hold.keys())) if grasp_hold_id is None else grasp_hold_id
-        # (grasp_move_id_curr, grasp_hold_id_curr) = grasp_id_pairs[np.random.choice(len(grasp_id_pairs))] if grasp_move_id is None or grasp_hold_id is None else (grasp_move_id, grasp_hold_id)
-        print('move grasp:', grasp_move_id_curr, 'hold grasp:', grasp_hold_id_curr, 'feasible:', (grasp_move_id_curr, grasp_hold_id_curr) in grasp_id_pairs)
+        grasp_a_id_curr = np.random.choice(list(grasps_a.keys())) if grasp_a_id is None else grasp_a_id
+        grasp_b_id_curr = np.random.choice(list(grasps_b.keys())) if grasp_b_id is None else grasp_b_id
+        print('part A grasp:', grasp_a_id_curr, 'part B grasp:', grasp_b_id_curr)
 
-        grasp_move_all, grasp_hold = grasps_move[grasp_move_id_curr], grasps_hold[grasp_hold_id_curr]
-        for grasp_move in grasp_move_all:
-            gripper_move_transforms = get_gripper_meshes_transforms(gripper_type, gripper_meshes, grasp_move.pos, grasp_move.quat, np.eye(4), grasp_move.open_ratio)
-            gripper_hold_transforms = get_gripper_meshes_transforms(gripper_type, gripper_meshes, grasp_hold.pos, grasp_hold.quat, np.eye(4), grasp_hold.open_ratio)
-            for gripper_name, gripper_mesh in gripper_meshes.items():
-                move_gripper_col_manager.set_transform(gripper_name + '_move', gripper_move_transforms[gripper_name])
-                hold_gripper_col_manager.set_transform(gripper_name + '_hold', gripper_hold_transforms[gripper_name])
-            
-            # Check gripper-part collisions
-            for gripper_col_manager in [move_gripper_col_manager, hold_gripper_col_manager]:
-                in_collision, collision_data = part_col_manager.in_collision_other(gripper_col_manager, return_data=True)
-                if in_collision:
-                    max_collision_data = {}
-                    for collision in collision_data:
-                        collision_names = tuple(collision.names)
-                        if collision_names not in max_collision_data:
-                            max_collision_data[collision_names] = collision.depth
-                        else:
-                            max_collision_data[collision_names] = max(max_collision_data[collision_names], collision.depth)
-                    print('gripper-part collision:', max_collision_data)
-                else:
-                    print('no gripper-part collision')
-            
-            # Check gripper-gripper collisions
-            in_collision, collision_data = hold_gripper_col_manager.in_collision_other(move_gripper_col_manager, return_data=True)
+        grasp_a_all, grasp_b_all = grasps_a[grasp_a_id_curr], grasps_b[grasp_b_id_curr]
+        grasp_a = grasp_a_all[0]
+        grasp_b = grasp_b_all[0]
+
+        gripper_a_transforms = get_gripper_meshes_transforms(gripper_type, gripper_meshes, grasp_a.pos, grasp_a.quat, np.eye(4), grasp_a.open_ratio)
+        gripper_b_transforms = get_gripper_meshes_transforms(gripper_type, gripper_meshes, grasp_b.pos, grasp_b.quat, np.eye(4), grasp_b.open_ratio)
+        for gripper_name, _ in gripper_meshes.items():
+            gripper_a_col_manager.set_transform(gripper_name + '_a', gripper_a_transforms[gripper_name])
+            gripper_b_col_manager.set_transform(gripper_name + '_b', gripper_b_transforms[gripper_name])
+
+        # Check gripper-part collisions
+        for gripper_col_manager in [gripper_a_col_manager, gripper_b_col_manager]:
+            in_collision, collision_data = part_col_manager.in_collision_other(gripper_col_manager, return_data=True)
             if in_collision:
                 max_collision_data = {}
                 for collision in collision_data:
@@ -93,13 +79,27 @@ def visualize_grasp_pair(assembly_dir, log_dir, part_move, part_hold, grasp_move
                         max_collision_data[collision_names] = collision.depth
                     else:
                         max_collision_data[collision_names] = max(max_collision_data[collision_names], collision.depth)
-                print('gripper-gripper collision:', max_collision_data)
+                print('gripper-part collision:', max_collision_data)
             else:
-                print('no gripper-gripper collision')
+                print('no gripper-part collision')
 
-            render(arm_type, gripper_type, arm_meshes, gripper_meshes, part_meshes_final.values(), [grasp_move, grasp_hold])
+        # Check gripper-gripper collisions
+        in_collision, collision_data = gripper_b_col_manager.in_collision_other(gripper_a_col_manager, return_data=True)
+        if in_collision:
+            max_collision_data = {}
+            for collision in collision_data:
+                collision_names = tuple(collision.names)
+                if collision_names not in max_collision_data:
+                    max_collision_data[collision_names] = collision.depth
+                else:
+                    max_collision_data[collision_names] = max(max_collision_data[collision_names], collision.depth)
+            print('gripper-gripper collision:', max_collision_data)
+        else:
+            print('no gripper-gripper collision')
 
-        if grasp_move_id is not None or grasp_hold_id is not None or input('Continue? (y/n) ') == 'n':
+        render(arm_type, gripper_type, arm_meshes, gripper_meshes, part_meshes_final.values(), [grasp_a, grasp_b])
+
+        if grasp_a_id is not None or grasp_b_id is not None or input('Continue? (y/n) ') == 'n':
             break
 
 
@@ -109,10 +109,10 @@ if __name__ == '__main__':
     parser = ArgumentParser()
     parser.add_argument('--assembly-dir', type=str, required=True, help='directory of assembly')
     parser.add_argument('--log-dir', type=str, required=True, help='directory to load precedence and save generated grasps')
-    parser.add_argument('--part-move', type=str, required=True, help='part to move')
-    parser.add_argument('--part-hold', type=str, required=True, help='part to hold')
-    parser.add_argument('--grasp-move', type=int, default=None, help='grasp id to move')
-    parser.add_argument('--grasp-hold', type=int, default=None, help='grasp id to hold')
+    parser.add_argument('--part-a', type=str, required=True, help='first part id')
+    parser.add_argument('--part-b', type=str, required=True, help='second part id')
+    parser.add_argument('--grasp-a', type=int, default=None, help='grasp id for first part')
+    parser.add_argument('--grasp-b', type=int, default=None, help='grasp id for second part')
     args = parser.parse_args()
 
-    visualize_grasp_pair(args.assembly_dir, args.log_dir, args.part_move, args.part_hold, args.grasp_move, args.grasp_hold)
+    visualize_grasp_pair(args.assembly_dir, args.log_dir, args.part_a, args.part_b, args.grasp_a, args.grasp_b)

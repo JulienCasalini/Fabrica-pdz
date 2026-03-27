@@ -87,7 +87,7 @@ def run_preced_plan(assembly_dir, log_dir, arm_type, num_proc=1, inner_num_proc=
 
     t_start = time()
 
-    force_mags = [1, 2, 4, 8, 16, 32, 64, 100]
+    force_mags = [10, 25, 50, 100]
     
     for force_mag in force_mags:
         if verbose:

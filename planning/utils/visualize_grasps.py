@@ -20,7 +20,7 @@ def render(gripper_type, gripper_meshes, object_meshes, grasps):
     trimesh.Scene(render_meshes).show()
 
 
-def visualize_grasps(assembly_dir, log_dir, motion_type, part_id, grasp_id=None):
+def visualize_grasps(assembly_dir, log_dir, part_id, grasp_id=None):
 
     asset_folder = os.path.join(project_base_dir, './assets')
 
@@ -36,12 +36,7 @@ def visualize_grasps(assembly_dir, log_dir, motion_type, part_id, grasp_id=None)
         part_mesh.apply_translation(get_assembly_center(arm_type))
 
     grasps = grasps_data['grasps']
-    if motion_type == 'move':
-        grasps = {grasp[0].grasp_id: grasp[0] for grasp in grasps[part_id][motion_type]}
-    elif motion_type == 'hold':
-        grasps = {grasp.grasp_id: grasp for grasp in grasps[part_id][motion_type]}
-    else:
-        raise NotImplementedError
+    grasps = {grasp[0].grasp_id: grasp[0] for grasp in grasps[part_id]['move']}
     if grasp_id is None:
         grasps = list(grasps.values())
     else:
@@ -56,9 +51,8 @@ if __name__ == '__main__':
     parser = ArgumentParser()
     parser.add_argument('--assembly-dir', type=str, required=True, help='directory of assembly')
     parser.add_argument('--log-dir', type=str, required=True, help='directory to load precedence and save generated grasps')
-    parser.add_argument('--motion-type', type=str, default='move', choices=['move', 'hold'])
     parser.add_argument('--part-id', type=str, required=True, help='part')
     parser.add_argument('--grasp-id', type=int, default=None, help='grasp id')
     args = parser.parse_args()
 
-    visualize_grasps(args.assembly_dir, args.log_dir, args.motion_type, args.part_id, args.grasp_id)
+    visualize_grasps(args.assembly_dir, args.log_dir, args.part_id, args.grasp_id)

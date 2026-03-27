@@ -19,7 +19,7 @@ from time import time
 from planning.robot.geometry import load_part_meshes
 from planning.robot.motion_plan_arm import ArmMotionPlanner
 from planning.robot.util_arm import get_arm_chain, get_ik_target_orientation, get_ft_pos_from_gripper_pos_quat
-from planning.robot.workcell import get_dual_arm_box, get_assembly_center
+from planning.robot.workcell import get_move_arm_box, get_assembly_center
 from assets.load import load_pos_quat_dict
 from assets.transform import get_transform_matrix_quat, get_transform_matrix, mat_to_pos_quat
 from utils.common import TimeStamp
@@ -60,7 +60,11 @@ def get_disassembly_retract_dir(motion_planner, arm_q_assembled, arm_q_disassemb
     fk_assembled = motion_planner.arm_chain.forward_kinematics(arm_q_assembled)
     fk_disassembled = motion_planner.arm_chain.forward_kinematics(arm_q_disassembled)
     retract_dir = fk_disassembled[:3, 3] - fk_assembled[:3, 3]
-    retract_dir /= np.linalg.norm(retract_dir)
+    if np.linalg.norm(retract_dir) < 1e-6:
+        # Fallback to local backward Z direction of the gripper
+        retract_dir = -fk_assembled[:3, 2]
+    else:
+        retract_dir /= np.linalg.norm(retract_dir)
     return retract_dir
 
 
@@ -155,9 +159,11 @@ def run_motion_plan(assembly_dir, log_dir, optimized, seed, verbose=False):
     with open(pickup_path, 'r') as f:
         part_pickup_pose = json.load(f)
     part_pickup_pose = {part_id: get_transform_matrix(part_pickup_state) for part_id, part_pickup_state in part_pickup_pose.items()}
+    # base part is not in pickup_pose because it's already in final pose
+    for part_id in part_ids:
+        if part_id not in part_pickup_pose:
+            part_pickup_pose[part_id] = part_final_pose[part_id].copy()
     fixture_mesh = trimesh.load_mesh(os.path.join(fixture_dir, 'fixture.obj'))
-    fixture_height = fixture_mesh.bounds[1, 2] - fixture_mesh.bounds[0, 2]
-
     part_meshes_pickup = get_transformed_part_meshes(part_meshes, part_pickup_pose)
     part_meshes_final = get_transformed_part_meshes(part_meshes, part_final_pose)
     part_meshes_map = {'pickup': part_meshes_pickup, 'final': part_meshes_final}
@@ -178,12 +184,9 @@ def run_motion_plan(assembly_dir, log_dir, optimized, seed, verbose=False):
     
     sequence, grasps_sequence = sequence[::-1], grasps_sequence[::-1] # reverse the sequence to be forward assembly
 
-    arm_box_move, arm_box_hold = get_dual_arm_box(arm_type)
+    arm_box_move = get_move_arm_box(arm_type)
     arm_chain_move = get_arm_chain(arm_type, 'move')
-    arm_chain_hold = get_arm_chain(arm_type, 'hold')
-    arm_chains = {'move': arm_chain_move, 'hold': arm_chain_hold}
     rest_q_move = arm_chain_move.active_to_full(arm_chain_move.rest_q)
-    rest_q_hold = arm_chain_hold.active_to_full(arm_chain_hold.rest_q)
 
     stamp = TimeStamp()
 
@@ -191,11 +194,10 @@ def run_motion_plan(assembly_dir, log_dir, optimized, seed, verbose=False):
     np.random.seed(seed)
 
     motion_planner_move = ArmMotionPlanner(arm_chain_move, gripper_type, has_ft_sensor['move'], arm_box_move, stamp=stamp)
-    motion_planner_hold = ArmMotionPlanner(arm_chain_hold, gripper_type, has_ft_sensor['hold'], arm_box_hold, stamp=stamp)
 
     '''
     Plan commands
-    ['move/hold', 'arm/gripper', q/open ratio, active_part, task]
+    ['move', 'arm/gripper', q/open ratio, active_part, task]
     Tasks:
     - gripper: init, open, close
     - arm: init, transport, switch, assembly
@@ -210,49 +212,22 @@ def run_motion_plan(assembly_dir, log_dir, optimized, seed, verbose=False):
     # init
     commands = []
     commands.append(['move', 'arm', rest_q_move, None, 'init'])
-    commands.append(['hold', 'arm', rest_q_hold, None, 'init'])
     commands.append(['move', 'gripper', OPEN_RATIO_REST, None, 'init'])
-    commands.append(['hold', 'gripper', OPEN_RATIO_REST, None, 'init'])
 
-    for step, ((part_move, part_hold), (grasps_move, grasp_hold)) in enumerate(zip(sequence, grasps_sequence)):
-    
-        # hold (first)
-        if step == 0:
-            pickup_q_hold = get_pickup_arm_q(motion_planner_hold, grasp_hold, part_pickup_pose[part_hold], part_final_pose[part_hold], arm_q_init=rest_q_hold, has_ft_sensor=has_ft_sensor['hold'], optimizer='least_squares', regularization=1.0)
-            if pickup_q_hold is None:
-                raise Exception(f'[run_motion_plan] Failed to solve pickup IK for hold arm in step {step} ({assembly_dir})')
-            gripper_pickup_pose[part_hold] = get_pickup_gripper_pose(grasp_hold, part_pickup_pose[part_hold], part_final_pose[part_hold])
-            open_ratio_retract_hold = min(grasp_hold.open_ratio + RETRACT_OPEN_RATIO, 1.0)
-            commands.append(['hold', 'gripper', open_ratio_retract_hold, None, 'open'])
-            commands.append(['hold', 'arm', (pickup_q_hold, [None, np.array([0, 0, 1.0])]), None, 'transport']) # transport with goal retract
-            commands.append(['hold', 'gripper', grasp_hold.open_ratio, None, 'close'])
-            commands.append(['hold', 'arm', (grasp_hold.arm_q, [np.array([0, 0, 1.0]), np.array([0, 0, 1.0])]), part_hold, 'transport']) # transport with both retract
-        
+    for step, (part_move, grasps_move_raw) in enumerate(zip(sequence, grasps_sequence)):
+        grasps_move = grasps_move_raw if isinstance(grasps_move_raw, list) or isinstance(grasps_move_raw, tuple) else [grasps_move_raw, grasps_move_raw]
         # move (assembly)
         pickup_q_move = get_pickup_arm_q(motion_planner_move, grasps_move[0], part_pickup_pose[part_move], part_final_pose[part_move], arm_q_init=rest_q_move, has_ft_sensor=has_ft_sensor['move'], optimizer='least_squares', regularization=1.0)
         if pickup_q_move is None:
             raise Exception(f'[run_motion_plan] Failed to solve pickup IK for move arm in step {step} ({assembly_dir})')
         gripper_pickup_pose[part_move] = get_pickup_gripper_pose(grasps_move[0], part_pickup_pose[part_move], part_final_pose[part_move])
         open_ratio_retract_move = min(grasps_move[0].open_ratio + RETRACT_OPEN_RATIO, 1.0)
+        
         commands.append(['move', 'arm', (pickup_q_move, [None, None], open_ratio_retract_move), None, 'switch']) # transport with both retract and open gripper
         commands.append(['move', 'gripper', grasps_move[0].open_ratio, None, 'close'])
         commands.append(['move', 'arm', (grasps_move[-1].arm_q, [np.array([0, 0, 1.0]), get_disassembly_retract_dir(motion_planner_move, grasps_move[0].arm_q, grasps_move[-1].arm_q)]), part_move, 'transport']) # transport with both retract
         commands.append(['move', 'arm', grasps_move[0].arm_q, part_move, 'assembly'])
 
-        # hold (switch/rest)
-        open_ratio_retract_hold = min(grasp_hold.open_ratio + RETRACT_OPEN_RATIO, 1.0)
-        if step < len(sequence) - 1:
-            grasp_hold_next = grasps_sequence[step + 1][1]
-            if not (grasp_hold.part_id == grasp_hold_next.part_id and grasp_hold.grasp_id == grasp_hold_next.grasp_id):
-                open_ratio_retract_hold_next = min(grasp_hold_next.open_ratio + RETRACT_OPEN_RATIO, 1.0)
-                commands.append(['hold', 'gripper', open_ratio_retract_hold, None, 'open'])
-                commands.append(['hold', 'arm', (grasp_hold_next.arm_q, [None, None], open_ratio_retract_hold_next), None, 'switch']) # transport with both retract and open gripper
-                commands.append(['hold', 'gripper', grasp_hold_next.open_ratio, None, 'close'])
-        else:
-            commands.append(['hold', 'gripper', open_ratio_retract_hold, None, 'open'])
-            commands.append(['hold', 'arm', (rest_q_hold, [None, None]), None, 'transport']) # transport with start retract
-            commands.append(['hold', 'gripper', OPEN_RATIO_REST, None, 'close'])
-        
         # move (rest)
         commands.append(['move', 'gripper', open_ratio_retract_move, None, 'open'])
         if step == len(sequence) - 1:
@@ -260,16 +235,16 @@ def run_motion_plan(assembly_dir, log_dir, optimized, seed, verbose=False):
             commands.append(['move', 'gripper', OPEN_RATIO_REST, None, 'close'])
 
     # post-process qs in commands
-    last_qs = {'move': None, 'hold': None}
+    last_q_move = None
     for command in commands:
-        motion_type, body_type, value, _, _ = command
+        _, body_type, value, _, _ = command
         if body_type == 'arm':
             if type(value) == tuple:
                 q = value[0]
             else:
                 q = value
-            q = post_process_q(arm_chains[motion_type], q, last_qs[motion_type])
-            last_qs[motion_type] = q
+            q = post_process_q(arm_chain_move, q, last_q_move)
+            last_q_move = q
             if type(value) == tuple:
                 command[2] = (q, *value[1:])
             else:
@@ -277,20 +252,19 @@ def run_motion_plan(assembly_dir, log_dir, optimized, seed, verbose=False):
 
     '''
     Plan path
-    ['move/hold', 'arm/gripper', path, active_part, task]
+    ['move', 'arm/gripper', path, active_part, task]
     '''
 
     paths = []
     current_states = {
         'parts': {part_id: 'pickup' for part_id in part_ids}, # 'pickup', 'final'
         'move': {'arm': None, 'gripper': None},
-        'hold': {'arm': None, 'gripper': None},
     }
     for cid, command in enumerate(commands):
         motion_type, body_type, value, active_part, task = command
         if verbose:
             print('[run_motion_plan] motion: %s, body: %s, part: %s, task: %s' % (motion_type, body_type, active_part, task))
-        assert motion_type in ['move', 'hold'] and body_type in ['arm', 'gripper']
+        assert motion_type == 'move' and body_type in ['arm', 'gripper']
         assert task in ['init', 'open', 'close', 'transport', 'switch', 'assembly']
 
         if task in ['init', 'open', 'close']:
@@ -304,17 +278,12 @@ def run_motion_plan(assembly_dir, log_dir, optimized, seed, verbose=False):
         elif task in ['transport', 'switch', 'assembly']:
             assert body_type == 'arm'
 
-            if motion_type == 'move':
-                motion_planner = motion_planner_move
-            elif motion_type == 'hold':
-                motion_planner = motion_planner_hold
+            motion_planner = motion_planner_move
 
             q_start = current_states[motion_type]['arm']
             open_ratio = current_states[motion_type]['gripper']
 
             part_meshes_curr = {part_id: part_meshes_map[current_states['parts'][part_id]][part_id] for part_id in part_ids}
-            motion_type_other = 'hold' if motion_type == 'move' else 'move'
-            arm_chain_other, arm_q_other, open_ratio_other = arm_chains[motion_type_other], current_states[motion_type_other]['arm'], current_states[motion_type_other]['gripper']
 
             if task == 'transport':
                 q_goal, [retract_start, retract_goal] = value
@@ -325,15 +294,13 @@ def run_motion_plan(assembly_dir, log_dir, optimized, seed, verbose=False):
                     part_meshes_rest = [v for k, v in part_meshes_curr.items() if k != active_part]
                     path = motion_planner.plan_path_with_grasp(q_start, q_goal,
                         move_pickup_mesh=part_meshes_pickup[active_part], gripper_pickup_transform=gripper_pickup_pose[active_part], 
-                        still_meshes=part_meshes_rest + [fixture_mesh], open_ratio=open_ratio, 
-                        arm_chain_other=arm_chain_other, arm_q_other=arm_q_other, open_ratio_other=open_ratio_other, has_ft_sensor_other=has_ft_sensor[motion_type_other],
+                        still_meshes=part_meshes_rest + [fixture_mesh], open_ratio=open_ratio,
                         retract_start=retract_start, retract_goal=retract_goal, retract_delta=RETRACT_DELTA_FAR,
                         max_speed=max_speed[task], verbose=verbose)
                     current_states['parts'][active_part] = 'final'
                 else: # transport without part
                     path = motion_planner.plan_path(q_start, q_goal,
-                        part_meshes=list(part_meshes_curr.values()) + [fixture_mesh], open_ratio=open_ratio, 
-                        arm_chain_other=arm_chain_other, arm_q_other=arm_q_other, open_ratio_other=open_ratio_other, has_ft_sensor_other=has_ft_sensor[motion_type_other],
+                        part_meshes=list(part_meshes_curr.values()) + [fixture_mesh], open_ratio=open_ratio,
                         retract_start=retract_start, retract_goal=retract_goal, retract_delta=RETRACT_DELTA_FAR,
                         max_speed=max_speed[task], verbose=verbose)
                 
@@ -351,7 +318,6 @@ def run_motion_plan(assembly_dir, log_dir, optimized, seed, verbose=False):
                 # TODO: update
                 path1, path2 = motion_planner.plan_path_switch(q_start, q_goal,
                         part_meshes=list(part_meshes_curr.values()) + [fixture_mesh], open_ratio=open_ratio, open_ratio_next=open_ratio_next,
-                        arm_chain_other=arm_chain_other, arm_q_other=arm_q_other, open_ratio_other=open_ratio_other, has_ft_sensor_other=has_ft_sensor[motion_type_other],
                         retract_start=retract_start, retract_goal=retract_goal, retract_delta=RETRACT_DELTA_FAR,
                         max_speed=max_speed[task], verbose=verbose)
                 if None in [path1, path2]:
@@ -383,32 +349,32 @@ def run_motion_plan(assembly_dir, log_dir, optimized, seed, verbose=False):
             raise NotImplementedError
 
     # post-process motions in paths
-    last_qs = {'move': None, 'hold': None}
+    last_q_move = None
     for i in range(len(paths)):
-        motion_type, body_type, path, _, _ = paths[i]
+        _, body_type, path, _, _ = paths[i]
         if body_type == 'arm':
-            path = post_process_motion(arm_chains[motion_type], path, last_qs[motion_type])
+            path = post_process_motion(arm_chain_move, path, last_q_move)
             path = [q.tolist() for q in path]
             paths[i][2] = path
-            last_qs[motion_type] = path[-1]
+            last_q_move = path[-1]
 
     # convert commands and motion from full to active
     for i in range(len(commands)):
-        motion_type, body_type, value, _, _ = commands[i]
+        _, body_type, value, _, _ = commands[i]
         if body_type == 'arm':
             if type(value) == tuple:
                 q = value[0]
             else:
                 q = value
-            q_active = arm_chains[motion_type].active_from_full(q).tolist()
+            q_active = arm_chain_move.active_from_full(q).tolist()
             if type(value) == tuple:
                 commands[i][2] = (q_active, *value[1:])
             else:
                 commands[i][2] = q_active
     for i in range(len(paths)):
-        motion_type, body_type, path, _, _ = paths[i]
+        _, body_type, path, _, _ = paths[i]
         if body_type == 'arm':
-            paths[i][2] = [arm_chains[motion_type].active_from_full(q).tolist() for q in path]
+            paths[i][2] = [arm_chain_move.active_from_full(q).tolist() for q in path]
 
     with open(os.path.join(log_dir, 'commands.pkl'), 'wb') as fp:
         pickle.dump(commands, fp)

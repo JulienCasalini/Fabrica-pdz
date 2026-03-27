@@ -10,7 +10,7 @@ from tqdm import tqdm
 from planning.robot.util_arm import get_arm_chain
 
 
-def adjust_motion_by_eef_offset(input_path, output_path, eef_offset_move, eef_offset_hold):
+def adjust_motion_by_eef_offset(input_path, output_path, eef_offset_move):
     '''
     Load motion (every arm q path)
     Get target pos and orientation from q (FK)
@@ -22,17 +22,16 @@ def adjust_motion_by_eef_offset(input_path, output_path, eef_offset_move, eef_of
         motion = pickle.load(f)
 
     chain_move = get_arm_chain('panda', 'move')
-    chain_hold = get_arm_chain('panda', 'hold')
-    chains = {'move': chain_move, 'hold': chain_hold}
-    eef_offsets = {'move': eef_offset_move, 'hold': eef_offset_hold}
 
     new_motion = []
 
     for motion_step in tqdm(motion):
         motion_type, body_type, path, active_part, description = motion_step
         if body_type == 'arm':
-            chain = chains[motion_type]
-            eef_offset = eef_offsets[motion_type]
+            if motion_type != 'move':
+                raise ValueError(f'Unsupported motion type for single-arm pipeline: {motion_type}')
+            chain = chain_move
+            eef_offset = eef_offset_move
             new_path = []
             for q_active in path:
                 fk = chain.forward_kinematics_active(q_active)
@@ -55,7 +54,6 @@ if __name__ == '__main__':
     parser.add_argument('--motion-input', type=str, required=True)
     parser.add_argument('--motion-output', type=str, required=True)
     parser.add_argument('--eef-offset-move', type=float, nargs=3, required=True)
-    parser.add_argument('--eef-offset-hold', type=float, nargs=3, required=True)
     args = parser.parse_args()
 
-    adjust_motion_by_eef_offset(args.motion_input, args.motion_output, args.eef_offset_move, args.eef_offset_hold)
+    adjust_motion_by_eef_offset(args.motion_input, args.motion_output, args.eef_offset_move)

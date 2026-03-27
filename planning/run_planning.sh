@@ -14,7 +14,7 @@ if [ "$SETUP" == "panda" ]; then
   GRIPPER="panda"
   FT_SENSOR="none"
 elif [ "$SETUP" == "panda-robotiq" ]; then
-  ARM="panda"
+  ARM="panda"n_proc
   GRIPPER="robotiq-140"
   FT_SENSOR="none"
 elif [ "$SETUP" == "xarm7" ]; then

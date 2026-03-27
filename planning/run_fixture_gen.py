@@ -46,31 +46,10 @@ def generate_individual_pose_info(part_cfg_final, sequence, grasps_sequence):
     sequence_forward = sequence[::-1]
     grasps_sequence_forward = grasps_sequence[::-1]
 
-    for i, ((part_move, part_hold), (grasps_move, grasp_hold)) in enumerate(zip(sequence_forward, grasps_sequence_forward)):
-        grasp_move_final = grasps_move[0]
+    for i, (part_move, grasp_move) in enumerate(zip(sequence_forward, grasps_sequence_forward)):
+        grasp_move_final = grasp_move[0] if isinstance(grasp_move, list) or isinstance(grasp_move, tuple) else grasp_move
 
-        if i == 0: # first step, both arm pick up
-            gripper_l2r_dir = R.from_quat(grasp_hold.quat[[1, 2, 3, 0]]).apply([0, -1, 0])
-            gripper_b2f_dir = R.from_quat(grasp_hold.quat[[1, 2, 3, 0]]).apply([0, 0, 1])
-            target_l2r_dir = np.array([1, 0, 0])
-            target_b2f_dir = np.array([0, 0, -1])
-            pickup_rot_mat = R.align_vectors([target_l2r_dir, target_b2f_dir], [gripper_l2r_dir, gripper_b2f_dir])[0].as_matrix()
-
-            hold_mesh = part_meshes_final[part_hold].copy()
-            pickup_transform_mat = np.eye(4)
-            pickup_transform_mat[:3, :3] = pickup_rot_mat
-            hold_mesh.apply_transform(pickup_transform_mat)
-
-            pose_info[part_hold] = {
-                'extent_x': hold_mesh.extents[0], 
-                'extent_y': hold_mesh.extents[1], 
-                'center_x': np.min(hold_mesh.vertices[:, 0]) + hold_mesh.extents[0] / 2,
-                'center_y': np.min(hold_mesh.vertices[:, 1]) + hold_mesh.extents[1] / 2,
-                'min_z': np.min(hold_mesh.vertices[:, 2]),
-                'rot_mat': pickup_rot_mat,
-            }
-        
-        # move arm pick up
+        # arm pick up
         gripper_l2r_dir = R.from_quat(grasp_move_final.quat[[1, 2, 3, 0]]).apply([0, -1, 0])
         gripper_b2f_dir = R.from_quat(grasp_move_final.quat[[1, 2, 3, 0]]).apply([0, 0, 1])
         target_l2r_dir = np.array([1, 0, 0])
@@ -206,27 +185,20 @@ def generate_pickup_meshes(part_cfg_final, sequence, grasps_sequence, gripper_ty
     gripper_meshes = load_gripper_meshes(gripper_type, asset_folder)
 
     # pickup part meshes
-    part_meshes_pickup = {k: v.copy() for k, v in part_meshes_final.items()}
+    part_meshes_pickup = {}
     for part_id, part_transform in pickup_pose.items():
-        part_meshes_pickup[part_id].apply_transform(get_transform_matrix(part_transform))
+        if part_id in part_meshes_final:
+            mesh = part_meshes_final[part_id].copy()
+            mesh.apply_transform(get_transform_matrix(part_transform))
+            part_meshes_pickup[part_id] = mesh
     
     # pickup gripper meshes
     sequence_forward = sequence[::-1]
     grasps_sequence_forward = grasps_sequence[::-1]
     gripper_meshes_pickup = {}
 
-    for i, ((part_move, part_hold), (grasps_move_t, grasp_hold)) in enumerate(zip(sequence_forward, grasps_sequence_forward)):
-        grasp_move_final = grasps_move_t[0]
-
-        if i == 0:
-            gripper_final_mat_hold = get_transform_matrix_quat(grasp_hold.pos, grasp_hold.quat)
-            part_pickup_mat_hold = get_transform_matrix(pickup_pose[part_hold])
-            gripper_pickup_mat_hold = part_pickup_mat_hold @ gripper_final_mat_hold
-            gripper_hold_pickup_pos, gripper_hold_pickup_quat = mat_to_pos_quat(gripper_pickup_mat_hold)
-            gripper_meshes_hold_tight = transform_gripper_meshes(gripper_type, gripper_meshes, gripper_hold_pickup_pos, gripper_hold_pickup_quat, np.eye(4), grasp_hold.open_ratio - 0.05)
-            gripper_meshes_hold_loose = transform_gripper_meshes(gripper_type, gripper_meshes, gripper_hold_pickup_pos, gripper_hold_pickup_quat, np.eye(4), grasp_hold.open_ratio + 0.15)
-            gripper_meshes_pickup[part_hold] = trimesh.boolean.union([get_swept_mesh(gripper_meshes_hold_tight[gripper_part], gripper_meshes_hold_loose[gripper_part]) for gripper_part in gripper_meshes_hold_tight.keys()])
-
+    for i, (part_move, grasps_move_t) in enumerate(zip(sequence_forward, grasps_sequence_forward)):
+        grasp_move_final = grasps_move_t[0] if isinstance(grasps_move_t, list) or isinstance(grasps_move_t, tuple) else grasps_move_t
         gripper_final_mat_move = get_transform_matrix_quat(grasp_move_final.pos, grasp_move_final.quat)
         part_pickup_mat_move = get_transform_matrix(pickup_pose[part_move])
         gripper_pickup_mat_move = part_pickup_mat_move @ gripper_final_mat_move
@@ -307,6 +279,8 @@ def generate_fixture(part_meshes_pickup, gripper_meshes_pickup, bin_size, min_fi
         part_box = trimesh.creation.box(bounds=[part_min, part_max])
         part_boxes.append(part_box)
 
+        if part_id not in gripper_meshes_pickup:
+            raise KeyError(f'Missing pickup gripper mesh for part {part_id}')
         if gripper_meshes_pickup[part_id].vertices.min(axis=0)[2] < board_height_max:
             gripper_hull_pickup = gripper_meshes_pickup[part_id].slice_plane([0, 0, board_height_max + 0.01], [0, 0, -1], cap=True).convex_hull
             gripper_hull_pickup_buffered = get_buffered_meshes(gripper_hull_pickup, np.array(MOLD_EDGE_OFFSET_GRIPPER) / 2)
@@ -321,8 +295,10 @@ def generate_fixture(part_meshes_pickup, gripper_meshes_pickup, bin_size, min_fi
 
 
 def check_part_gripper_collision(part_meshes_pickup, gripper_meshes_pickup, sequence):
-
-    part_disassembly_sequence = [part_move for part_move, _ in sequence] + [sequence[-1][1]]
+    if len(sequence) > 0 and isinstance(sequence[0], (list, tuple)) and len(sequence[0]) == 2:
+        part_disassembly_sequence = [part_move for part_move, _ in sequence] + [sequence[-1][1]]
+    else:
+        part_disassembly_sequence = sequence
     parts_to_buffer = []
     col_manager = trimesh.collision.CollisionManager()
     for part_id in part_disassembly_sequence:

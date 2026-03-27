@@ -1,0 +1,18 @@
+{
+  "grasps_path": "logs/exp1/custom1/grasps.pkl",
+  "assembly_dir": "assets/fabrica/custom1",
+  "component_id": "0",
+  "vision_part_pose": {
+    "position": [0.0, -15.0, 0.0],
+    "quat_wxyz": [1.0, 0.0, 0.0, 0.0]
+  },
+  "vision_origin": "custom",
+  "vision_centroid": [0.0, 0.0, 0.0],
+  "vision_to_cad": {
+    "position": [0.0, 0.0, 0.0],
+    "quat_wxyz": [1.0, 0.0, 0.0, 0.0]
+  },
+  "scene_meshes": [],
+  "use_ground_plane": true,
+  "q_current": null
+}
