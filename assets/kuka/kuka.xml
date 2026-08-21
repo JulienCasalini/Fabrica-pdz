@@ -1,0 +1,67 @@
+<redmax model="kuka">
+    <option integrator="BDF1" timestep="5e-3" gravity="0. 0. -980."/>
+
+    <robot>
+        <link name="lbr_link_0">
+            <joint name="lbr_link_0" type="fixed" pos="0 0 0" quat="1 0 0 0"/>
+            <body name= "lbr_link_0" type = "abstract"> TODO
+                <visual mesh = "visual/link0.obj" pos = "2.7168867707831517 -6.574280472016956 -4.859970189512633e-14" quat = "0.7032070021610173 -0.7032070021610121 -0.07416139232591816 0.07416139232591783"/>
+                <collision contacts = "contacts/link0.txt" pos = "2.7168867707831517 -6.574280472016956 -4.859970189512633e-14" quat = "0.7032070021610173 -0.7032070021610121 -0.07416139232591816 0.07416139232591783"/>
+            </body>
+            <link name="lbr_A1">
+                <joint name = "lbr_A1" type="revolute" pos="0.0 0.0 14.75" quat="1.0 0.0 0.0 0.0" axis="0.0 0.0 1.0" lim="-2.949606435870417 2.949606435870417" damping="0.0"/>
+                <body name= "lbr_link_1" type = "abstract"> TODO
+                    <visual mesh = "visual/link1.obj" pos = "12.811677433521147 0.0 -0.1047996154808991" quat = "-0.42898559480233767 0.5621132977008145 0.5621132977008144 -0.4289855948023377"/>
+                    <collision contacts = "contacts/link1.txt" pos = "12.811677433521147 0.0 -0.1047996154808991" quat = "-0.42898559480233767 0.5621132977008145 0.5621132977008144 -0.4289855948023377"/>
+                </body>
+                <link name="lbr_A2">
+                    <joint name = "lbr_A2" type="revolute" pos="0.0 -1.05 19.25" quat="1.0 0.0 0.0 0.0" axis="0.0 1.0 0.0" lim="-2.076941809873252 2.076941809873252" damping="0.0"/>
+                    <body name= "lbr_link_2" type = "abstract"> TODO
+                        <visual mesh = "visual/link2.obj" pos = "-7.369125689161408 -6.092898031917273 -4.0906865057318585e-16" quat = "0.7010641897868491 -0.09224425076127342 0.7010641897868493 0.09224425076127342"/>
+                        <collision contacts = "contacts/link2.txt" pos = "-7.369125689161408 -6.092898031917273 -4.0906865057318585e-16" quat = "0.7010641897868491 -0.09224425076127342 0.7010641897868493 0.09224425076127342"/>
+                    </body>
+                    <link name="lbr_A3">
+                        <joint name = "lbr_A3" type="revolute" pos="0.0 1.05 20.75" quat="1.0 0.0 0.0 0.0" axis="0.0 0.0 1.0" lim="-2.949606435870417 2.949606435870417" damping="0.0"/>
+                        <body name= "lbr_link_3" type = "abstract"> TODO
+                            <visual mesh = "visual/link3.obj" pos = "12.811677433521144 1.428199474380508e-15 0.10479961548089865" quat = "0.5621132977008144 -0.42898559480233767 -0.42898559480233767 0.5621132977008146"/>
+                            <collision contacts = "contacts/link3.txt" pos = "12.811677433521144 1.428199474380508e-15 0.10479961548089865" quat = "0.5621132977008144 -0.42898559480233767 -0.42898559480233767 0.5621132977008146"/>
+                        </body>
+                        <link name="lbr_A4">
+                            <joint name = "lbr_A4" type="revolute" pos="0.0 1.05 19.25" quat="1.0 0.0 0.0 0.0" axis="0.0 -1.0 0.0" lim="-2.076941809873252 2.076941809873252" damping="0.0"/>
+                            <body name= "lbr_link_4" type = "abstract"> TODO
+                                <visual mesh = "visual/link4.obj" pos = "-7.369125689161408 6.092898031917273 -4.0906865057318585e-16" quat = "0.7010641897868491 0.09224425076127342 0.7010641897868493 -0.09224425076127342"/>
+                                <collision contacts = "contacts/link4.txt" pos = "-7.369125689161408 6.092898031917273 -4.0906865057318585e-16" quat = "0.7010641897868491 0.09224425076127342 0.7010641897868493 -0.09224425076127342"/>
+                            </body>
+                            <link name="lbr_A5">
+                                <joint name = "lbr_A5" type="revolute" pos="0.0 -1.05 20.75" quat="1.0 0.0 0.0 0.0" axis="0.0 0.0 1.0" lim="-2.949606435870417 2.949606435870417" damping="0.0"/>
+                                <body name= "lbr_link_5" type = "abstract"> TODO
+                                    <visual mesh = "visual/link5.obj" pos = "8.099999591134944 0.0 1.2046863797743008" quat = "-0.35452954718054264 0.6118078131047032 0.6118078131047031 -0.3545295471805426"/>
+                                    <collision contacts = "contacts/link5.txt" pos = "8.099999591134944 0.0 1.2046863797743008" quat = "-0.35452954718054264 0.6118078131047032 0.6118078131047031 -0.3545295471805426"/>
+                                </body>
+                                <link name="lbr_A6">
+                                    <joint name = "lbr_A6" type="revolute" pos="0.0 -7.07 19.25" quat="1.0 0.0 0.0 0.0" axis="0.0 1.0 0.0" lim="-2.076941809873252 2.076941809873252" damping="0.0"/>
+                                    <body name= "lbr_link_6" type = "abstract"> TODO
+                                        <visual mesh = "visual/link6.obj" pos = "0.49570300788059457 -7.101950966317503 0.0" quat = "0.7053930504623003 -0.04920004430374685 0.7053930504623004 0.049200044303746845"/>
+                                        <collision contacts = "contacts/link6.txt" pos = "0.49570300788059457 -7.101950966317503 0.0" quat = "0.7053930504623003 -0.04920004430374685 0.7053930504623004 0.049200044303746845"/>
+                                    </body>
+                                    <link name="lbr_A7">
+                                        <joint name = "lbr_A7" type="revolute" pos="0.0 7.07 9.1" quat="1.0 0.0 0.0 0.0" axis="0.0 0.0 1.0" lim="-3.036872898470133 3.036872898470133" damping="0.0"/>
+                                        <body name= "lbr_link_7" type = "abstract"> TODO
+                                            <visual mesh = "visual/link7.obj" pos = "-0.00030000000000000003 0.00019999999999999998 -1.3782" quat = "1.0 0.0 0.0 0.0"/>
+                                            <collision contacts = "contacts/link7.txt" pos = "-0.00030000000000000003 0.00019999999999999998 -1.3782" quat = "1.0 0.0 0.0 0.0"/>
+                                        </body>
+                                        <link name="lbr_joint_ee">
+                                            <joint name="lbr_joint_ee" type="fixed" pos="0.0 0.0 3.5000000000000004" quat="1.0 0.0 0.0 0.0"/>
+                                            <body name= "lbr_link_ee" type = "abstract"> TODO
+                                            </body>
+                                        </link>
+                                    </link>
+                                </link>
+                            </link>
+                        </link>
+                    </link>
+                </link>
+            </link>
+        </link>
+    </robot>
+</redmax>

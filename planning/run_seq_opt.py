@@ -184,9 +184,14 @@ class SequenceOptimizer:
     def _get_all_move_grasp_scores(self):
         grasp_scores = {}
         for part in self.parts:
-            if self.G_preced.nodes[part]['path'] is None:
-                continue # base part
             grasp_scores[part] = {}
+            if self.G_preced.nodes[part]['path'] is None:
+                # base part (no disassembly path): the sequence tree may still move it
+                # (e.g. when another part ends up as the root), so give its move grasps
+                # a neutral score instead of crashing with a KeyError during lookup
+                for grasp_id in self.grasps[part]['move'].keys():
+                    grasp_scores[part][grasp_id] = 0
+                continue
             for grasp_id, grasp in self.grasps[part]['move'].items():
                 grasp_score = self._get_move_grasp_score(grasp[0])
                 grasp_scores[part][grasp_id] = grasp_score

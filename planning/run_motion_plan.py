@@ -19,7 +19,7 @@ from time import time
 from planning.robot.geometry import load_part_meshes
 from planning.robot.motion_plan_arm import ArmMotionPlanner
 from planning.robot.util_arm import get_arm_chain, get_ik_target_orientation, get_ft_pos_from_gripper_pos_quat
-from planning.robot.workcell import get_dual_arm_box, get_assembly_center
+from planning.robot.workcell import get_dual_arm_box, get_assembly_center, require_support_bounds_on_table
 from assets.load import load_pos_quat_dict
 from assets.transform import get_transform_matrix_quat, get_transform_matrix, mat_to_pos_quat
 from utils.common import TimeStamp
@@ -161,6 +161,12 @@ def run_motion_plan(assembly_dir, log_dir, optimized, seed, verbose=False):
     part_meshes_pickup = get_transformed_part_meshes(part_meshes, part_pickup_pose)
     part_meshes_final = get_transformed_part_meshes(part_meshes, part_final_pose)
     part_meshes_map = {'pickup': part_meshes_pickup, 'final': part_meshes_final}
+    require_support_bounds_on_table(arm_type, fixture_mesh.bounds, 'fixture')
+    for placement_name, placement_meshes in part_meshes_map.items():
+        for part_id, part_mesh in placement_meshes.items():
+            require_support_bounds_on_table(
+                arm_type, part_mesh.bounds, f'{placement_name} part {part_id}'
+            )
     gripper_pickup_pose = {}
 
     with open(tree_path, 'rb') as fp:
@@ -234,10 +240,17 @@ def run_motion_plan(assembly_dir, log_dir, optimized, seed, verbose=False):
             raise Exception(f'[run_motion_plan] Failed to solve pickup IK for move arm in step {step} ({assembly_dir})')
         gripper_pickup_pose[part_move] = get_pickup_gripper_pose(grasps_move[0], part_pickup_pose[part_move], part_final_pose[part_move])
         open_ratio_retract_move = min(grasps_move[0].open_ratio + RETRACT_OPEN_RATIO, 1.0)
-        commands.append(['move', 'arm', (pickup_q_move, [None, None], open_ratio_retract_move), None, 'switch']) # transport with both retract and open gripper
+        commands.append(['move', 'arm', (pickup_q_move, [None, None], open_ratio_retract_move, part_move), None, 'switch']) # transport with both retract and open gripper
         commands.append(['move', 'gripper', grasps_move[0].open_ratio, None, 'close'])
         commands.append(['move', 'arm', (grasps_move[-1].arm_q, [np.array([0, 0, 1.0]), get_disassembly_retract_dir(motion_planner_move, grasps_move[0].arm_q, grasps_move[-1].arm_q)]), part_move, 'transport']) # transport with both retract
         commands.append(['move', 'arm', grasps_move[0].arm_q, part_move, 'assembly'])
+
+        # Release the inserted part and park the mover before the holder changes
+        # grasp. The old order switched the holder while the mover was still in
+        # the crowded assembly pose, creating genuine full-PDZ collisions even
+        # though both adjacent insertion grasp pairs were valid.
+        commands.append(['move', 'gripper', open_ratio_retract_move, None, 'open'])
+        commands.append(['move', 'arm', (rest_q_move, [None, None]), None, 'transport'])
 
         # hold (switch/rest)
         open_ratio_retract_hold = min(grasp_hold.open_ratio + RETRACT_OPEN_RATIO, 1.0)
@@ -246,7 +259,7 @@ def run_motion_plan(assembly_dir, log_dir, optimized, seed, verbose=False):
             if not (grasp_hold.part_id == grasp_hold_next.part_id and grasp_hold.grasp_id == grasp_hold_next.grasp_id):
                 open_ratio_retract_hold_next = min(grasp_hold_next.open_ratio + RETRACT_OPEN_RATIO, 1.0)
                 commands.append(['hold', 'gripper', open_ratio_retract_hold, None, 'open'])
-                commands.append(['hold', 'arm', (grasp_hold_next.arm_q, [None, None], open_ratio_retract_hold_next), None, 'switch']) # transport with both retract and open gripper
+                commands.append(['hold', 'arm', (grasp_hold_next.arm_q, [None, None], open_ratio_retract_hold_next, grasp_hold_next.part_id), None, 'switch']) # transport with both retract and open gripper
                 commands.append(['hold', 'gripper', grasp_hold_next.open_ratio, None, 'close'])
         else:
             commands.append(['hold', 'gripper', open_ratio_retract_hold, None, 'open'])
@@ -254,9 +267,7 @@ def run_motion_plan(assembly_dir, log_dir, optimized, seed, verbose=False):
             commands.append(['hold', 'gripper', OPEN_RATIO_REST, None, 'close'])
         
         # move (rest)
-        commands.append(['move', 'gripper', open_ratio_retract_move, None, 'open'])
         if step == len(sequence) - 1:
-            commands.append(['move', 'arm', (rest_q_move, [None, None]), None, 'transport']) # transport with start retract
             commands.append(['move', 'gripper', OPEN_RATIO_REST, None, 'close'])
 
     # post-process qs in commands
@@ -328,7 +339,8 @@ def run_motion_plan(assembly_dir, log_dir, optimized, seed, verbose=False):
                         still_meshes=part_meshes_rest + [fixture_mesh], open_ratio=open_ratio, 
                         arm_chain_other=arm_chain_other, arm_q_other=arm_q_other, open_ratio_other=open_ratio_other, has_ft_sensor_other=has_ft_sensor[motion_type_other],
                         retract_start=retract_start, retract_goal=retract_goal, retract_delta=RETRACT_DELTA_FAR,
-                        max_speed=max_speed[task], verbose=verbose)
+                        max_speed=max_speed[task], verbose=verbose,
+                        support_mesh_indices=[len(part_meshes_rest)])
                     current_states['parts'][active_part] = 'final'
                 else: # transport without part
                     path = motion_planner.plan_path(q_start, q_goal,
@@ -344,16 +356,18 @@ def run_motion_plan(assembly_dir, log_dir, optimized, seed, verbose=False):
 
             elif task == 'switch':
                 assert active_part is None
-                q_goal, [retract_start, retract_goal], open_ratio_next = value
+                q_goal, [retract_start, retract_goal], open_ratio_next, gripper_target_part = value
                 if retract_start is None: retract_start = get_back_retract_dir(motion_planner, q_start)
                 if retract_goal is None: retract_goal = get_back_retract_dir(motion_planner, q_goal)
 
                 # TODO: update
-                path1, path2 = motion_planner.plan_path_switch(q_start, q_goal,
+                path1, path2, q_goal = motion_planner.plan_path_switch(q_start, q_goal,
                         part_meshes=list(part_meshes_curr.values()) + [fixture_mesh], open_ratio=open_ratio, open_ratio_next=open_ratio_next,
                         arm_chain_other=arm_chain_other, arm_q_other=arm_q_other, open_ratio_other=open_ratio_other, has_ft_sensor_other=has_ft_sensor[motion_type_other],
                         retract_start=retract_start, retract_goal=retract_goal, retract_delta=RETRACT_DELTA_FAR,
-                        max_speed=max_speed[task], verbose=verbose)
+                        max_speed=max_speed[task], verbose=verbose,
+                        resolve_goal_ik=motion_type == 'move', return_goal=True,
+                        gripper_target_mesh_indices=[part_ids.index(gripper_target_part)])
                 if None in [path1, path2]:
                     raise Exception(f'[run_motion_plan] Failed to plan path for {motion_type} {body_type} in task {task} ({assembly_dir})')
                 if open_ratio == open_ratio_next:
@@ -366,6 +380,7 @@ def run_motion_plan(assembly_dir, log_dir, optimized, seed, verbose=False):
                         paths.append([motion_type, 'arm', path2, None, task])
                 current_states[motion_type]['arm'] = q_goal
                 current_states[motion_type]['gripper'] = open_ratio_next
+                commands[cid][2] = (q_goal, [retract_start, retract_goal], open_ratio_next)
 
             elif task == 'assembly':
                 q_goal = value

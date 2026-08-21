@@ -59,6 +59,7 @@ PYBIND11_MODULE(redmax_py, m) {
         .def_readwrite("E_g", &Simulation::ViewerOptions::_E_g)
         .def_readwrite("record", &Simulation::ViewerOptions::_record)
         .def_readwrite("record_folder", &Simulation::ViewerOptions::_record_folder)
+        .def_readwrite("paused", &Simulation::ViewerOptions::_paused)
         .def_readwrite("loop", &Simulation::ViewerOptions::_loop)
         .def_readwrite("infinite", &Simulation::ViewerOptions::_infinite);
 

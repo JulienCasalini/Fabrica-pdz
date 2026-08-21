@@ -18,7 +18,7 @@ import json
 from assets.transform import get_transform_from_path
 from planning.robot.util_grasp import compute_antipodal_pairs, generate_gripper_states, get_antipodal_aligned_grasp, sample_points_with_normal_alignment, get_grasp_info_from_gripper_state, get_reverse_grasp
 from planning.robot.util_arm import get_arm_chain, get_ik_target_orientation, get_gripper_pos_quat_from_arm_q, get_ft_pos_from_gripper_pos_quat
-from planning.robot.workcell import get_dual_arm_box
+from planning.robot.workcell import get_dual_arm_box, get_workcell_obstacle_boxes
 from planning.robot.geometry import load_arm_meshes, transform_gripper_meshes, transform_arm_meshes, get_arm_meshes_transforms, get_gripper_meshes_transforms, get_buffered_arm_meshes, \
     get_gripper_base_name, get_gripper_open_ratio, get_gripper_finger_names, get_gripper_knuckle_names
 from planning.config import RETRACT_OPEN_RATIO, CHECK_GRIPPERS_INTERLOCK
@@ -72,6 +72,10 @@ class GraspArmGenerator(GraspGenerator):
             box_outer_mesh = trimesh.creation.box(bounds=np.vstack([box_lower - 1.0, box_upper + 1.0]))
             box_mesh = box_outer_mesh.difference(box_inner_mesh)
             self.box_col_manager[motion_type].add_object('box', box_mesh)
+
+        # static workcell obstacles (e.g. the arm mounting blocks in the real kuka cell)
+        for idx, (lower, upper) in enumerate(get_workcell_obstacle_boxes(arm_type)):
+            self.ground_col_manager.add_object(f'obstacle_{idx}', trimesh.creation.box(bounds=np.vstack([lower, upper])))
 
     def visualize_col_managers(self, col_managers, other_meshes=[]):
         meshes = {}
@@ -196,7 +200,29 @@ class GraspArmGenerator(GraspGenerator):
                 # check IK
                 gripper_ori = get_ik_target_orientation(arm_chain, self.gripper_type, gripper_quat)
                 if timestep == 0:
-                    arm_q_default = arm_chain.active_to_full(arm_chain.rest_q)
+                    rest_q = np.array(arm_chain.rest_q, dtype=float)
+                    if arm_chain.arm_type == 'kuka':
+                        # kuka's tight A2/A4/A6 limits leave little elbow redundancy around a
+                        # single rest pose, so IK solutions for all grasps cluster and collide
+                        # with the other arm in the same way; jitter the seed (deterministic per
+                        # grasp) on the redundant joints to diversify elbow routings across grasps
+                        rng = np.random.RandomState(grasp.grasp_id % (2**31))
+                        rest_q[0] += rng.uniform(-0.6, 0.6) # A1: base yaw
+                        rest_q[2] += rng.uniform(-0.9, 0.9) # A3: elbow swivel (null-space joint)
+                        bounds = arm_chain.get_active_link_bounds()
+                        rest_q = np.array([np.clip(q, b[0], b[1]) for q, b in zip(rest_q, bounds)])
+                    arm_q_default = arm_chain.active_to_full(rest_q)
+                    # A pad-thickness retarget preserves the flange pose. Reuse
+                    # the already validated source IK branch as the initial seed
+                    # when one was attached by retarget_pdz_grasp_cache.py; this
+                    # avoids turning a geometry conversion into a random IK
+                    # branch search. Ordinary grasp generation never sets these
+                    # transient attributes and retains the original behaviour.
+                    if (
+                        getattr(grasp, '_retarget_seed_arm_type', None) == arm_type
+                        and grasp.arm_q is not None
+                    ):
+                        arm_q_default = np.asarray(grasp.arm_q, dtype=float)
                     optimizer = self.ik_optimizer
                     regularization_parameter = self.ik_regularization
                 else:
@@ -377,7 +403,7 @@ class GraspArmGenerator(GraspGenerator):
         for name, mesh in gripper_finger_meshes.items():
             assert 'left' in name or 'right' in name
             l2r_direction = grasp_info['l2r_direction'] if 'left' in name else -grasp_info['l2r_direction']
-            if self.arm_type == 'panda': l2r_direction = -l2r_direction # TODO: fix bug for panda!
+            if self.gripper_type == 'panda': l2r_direction = -l2r_direction # panda GRIPPER convention: left finger pad faces -l2r (was wrongly keyed on arm type)
             gripper_surface_points, _ = sample_points_with_normal_alignment(mesh, l2r_direction, n_sample)
             # trimesh.Scene([mesh, trimesh.PointCloud(gripper_surface_points, color=[255,0,0])]).show()
             # gripper_surface_points = mesh.sample(n_sample)
@@ -411,8 +437,15 @@ class GraspArmGenerator(GraspGenerator):
             if open_ratio is None or open_ratio > 0.95: continue
 
             # compute grasps
-            for antipodal_points_i in [antipodal_points]:
-            # for antipodal_points_i in [antipodal_points, antipodal_points[::-1]]: # NOTE: more grasps but slower
+            # Reversing the contact ordering represents the same physical pinch but
+            # rolls the wrist 180 degrees about the approach axis. This was mostly
+            # redundant for symmetric stock grippers and the experimental PDZ-mech
+            # model. It is essential for the full PDZ: the rear structure and D405
+            # make its collision envelope asymmetric about the flange.
+            antipodal_orderings = [antipodal_points]
+            if self.gripper_type.startswith('pdz') and '-mech' not in self.gripper_type:
+                antipodal_orderings.append(antipodal_points[::-1])
+            for antipodal_points_i in antipodal_orderings:
                 gripper_pos_list, gripper_quat_list = generate_gripper_states(self.gripper_type, antipodal_points_i, open_ratio, self.n_angle, offset_delta=self.offset_delta)
                 for gripper_pos, gripper_quat in zip(gripper_pos_list, gripper_quat_list):
                     grasp = Grasp(part_id, grasp_id, gripper_pos, gripper_quat, open_ratio)
@@ -476,6 +509,22 @@ class GraspArmGenerator(GraspGenerator):
         interlock_col_manager = trimesh.collision.CollisionManager()
         finger_meshes = {name: mesh.copy() for name, mesh in self.gripper_meshes.items() if name in get_gripper_finger_names(self.gripper_type)}
 
+        def gripper_transform_matrix(grasp):
+            mat = np.eye(4)
+            mat[:3, :3] = R.from_quat(np.array(grasp.quat)[[1, 2, 3, 0]]).as_matrix()
+            mat[:3, 3] = grasp.pos
+            return mat
+
+        # collision manager for the part carried by the move arm; its pose at each
+        # timestep follows the gripper rigidly (checked against the hold arm below,
+        # otherwise the carried part can intersect the hold arm at the transport goal
+        # even though arm/gripper meshes are clear)
+        carried_part_col_manager = trimesh.collision.CollisionManager()
+        carried_part_col_manager.add_object('carried_part', self.part_meshes[part_move])
+        gripper_mat_0 = gripper_transform_matrix(grasp_move[0])
+        part_final_transform = self.part_final_transforms[part_move]
+        carried_part_transforms = []
+
         transforms_move = []
         for i, grasp_move_i in enumerate(grasp_move):
             if part_hold in grasp_move_i.parts_in_collision_move: return (part_move, part_hold), []
@@ -486,6 +535,7 @@ class GraspArmGenerator(GraspGenerator):
             gripper_transforms_move_open = {k + '_open': v for k, v in gripper_transforms_move_open.items()}
             arm_transforms_move = get_arm_meshes_transforms(self.arm_meshes_buffered, self.arm_chains['move'], grasp_move_i.arm_q)
             transforms_move.append({**gripper_transforms_move, **gripper_transforms_move_open, **arm_transforms_move})
+            carried_part_transforms.append(gripper_transform_matrix(grasp_move_i) @ np.linalg.inv(gripper_mat_0) @ part_final_transform)
 
             if i == 0:
                 finger_meshes_move = {name: mesh.copy().apply_transform(gripper_transforms_move[name]) for name, mesh in finger_meshes.items()}
@@ -505,10 +555,35 @@ class GraspArmGenerator(GraspGenerator):
 
             # check move-hold collision (buffered move vs unbuffered hold for less conservative check)
             in_collision = False
-            for transform_move in transforms_move:
+            for transform_move, carried_part_transform in zip(transforms_move, carried_part_transforms):
                 self.apply_transforms_to_col_manager(self.col_manager_move_buffered, transform_move)
-                if self.col_manager_move_buffered.in_collision_other(self.col_manager_hold):
-                    if verbose: print('[check_grasp_id_pair_feasible_batch] move-hold collision')
+                self.apply_transforms_to_col_manager(carried_part_col_manager, {'carried_part': carried_part_transform})
+                if verbose:
+                    carried_collision, carried_collision_names = carried_part_col_manager.in_collision_other(
+                        self.col_manager_hold, return_names=True
+                    )
+                else:
+                    carried_collision = carried_part_col_manager.in_collision_other(self.col_manager_hold)
+                if carried_collision:
+                    if verbose:
+                        print(
+                            '[check_grasp_id_pair_feasible_batch] carried part-hold collision:',
+                            sorted(carried_collision_names),
+                        )
+                    in_collision = True
+                    break
+                if verbose:
+                    move_hold_collision, move_hold_collision_names = self.col_manager_move_buffered.in_collision_other(
+                        self.col_manager_hold, return_names=True
+                    )
+                else:
+                    move_hold_collision = self.col_manager_move_buffered.in_collision_other(self.col_manager_hold)
+                if move_hold_collision:
+                    if verbose:
+                        print(
+                            '[check_grasp_id_pair_feasible_batch] move-hold collision:',
+                            sorted(move_hold_collision_names),
+                        )
                     in_collision = True
                     break
             if in_collision: continue
@@ -554,6 +629,15 @@ def run_grasp_arm_gen(assembly_dir, log_dir, gripper, arm, ft_sensor, seed, n_su
     
     with open(precedence_path, 'rb') as fp:
         G_preced = pickle.load(fp)
+
+    if os.environ.get('FABRICA_INSERTION_WINDOW'):
+        # parts are handed to the arm pre-gripped near the assembly (online flow):
+        # only the insertion segment of the disassembly path must be feasible
+        from assets.transform import truncate_path_to_window
+        window = float(os.environ['FABRICA_INSERTION_WINDOW'])
+        for node in G_preced.nodes:
+            if G_preced.nodes[node].get('path') is not None:
+                G_preced.nodes[node]['path'] = truncate_path_to_window(G_preced.nodes[node]['path'], window)
 
     has_ft_sensor = {'move': False, 'hold': False}
     if ft_sensor in ['all', 'move']: has_ft_sensor['move'] = True
@@ -615,7 +699,7 @@ if __name__ == '__main__':
     parser = ArgumentParser()
     parser.add_argument('--assembly-dir', type=str, required=True, help='directory of assembly')
     parser.add_argument('--log-dir', type=str, required=True, help='directory to load precedence and save generated grasps')
-    parser.add_argument('--gripper', type=str, default='panda', choices=['panda', 'robotiq-85', 'robotiq-140'], help='gripper type')
+    parser.add_argument('--gripper', type=str, default='panda', choices=['panda', 'robotiq-85', 'robotiq-140', 'so-arm', 'pdz', 'pdz-mech', 'pdz-14', 'pdz-mech-14'], help='gripper type')
     parser.add_argument('--arm', type=str, default='panda')
     parser.add_argument('--ft-sensor', type=str, default='none', choices=['none', 'all', 'move', 'hold'], help='force torque sensor installed')
     parser.add_argument('--max-n-grasp', type=int, default=None, help='maximum number of grasps per part')

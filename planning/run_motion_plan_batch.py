@@ -29,7 +29,9 @@ if __name__ == '__main__':
             sub_log_dir = os.path.join(args.log_dir, subdir_name)
             worker_args.append((sub_assembly_dir, sub_log_dir, args.optimized, args.seed))
     try:
-        for _ in parallel_execute(run_motion_plan, worker_args, num_proc=args.num_proc):
+        # raise_exception=False: one assembly failing motion planning should not
+        # abort the remaining assemblies in the batch
+        for _ in parallel_execute(run_motion_plan, worker_args, num_proc=args.num_proc, raise_exception=False):
             pass
     except KeyboardInterrupt:
         exit()

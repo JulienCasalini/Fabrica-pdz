@@ -3,8 +3,19 @@ from tqdm import tqdm
 import traceback
 
 
+class WorkerException:
+    def __init__(self, exception, tb_str):
+        self.exception = exception
+        self.tb_str = tb_str
+
+
 def parallel_worker(worker, args, kwargs, queue, proc_idx):
-    result = worker(*args, **kwargs)
+    try:
+        result = worker(*args, **kwargs)
+    except Exception as e:
+        # always put something on the queue, otherwise the parent blocks forever on queue.get()
+        queue.put([WorkerException(e, traceback.format_exc()), proc_idx, args, kwargs])
+        return
     queue.put([result, proc_idx, args, kwargs])
 
 
@@ -40,6 +51,15 @@ def parallel_execute(worker, args, kwargs=None, num_proc=1, show_progress=True, 
                 if n_active_proc >= num_proc: # launch a new process after an existing one finishes
                     result, proc_idx, arg, kwarg = queue.get()
                     procs.pop(proc_idx)
+                    if isinstance(result, WorkerException):
+                        print(result.tb_str)
+                        if raise_exception:
+                            raise result.exception
+                        # log and continue with the remaining work
+                        n_active_proc -= 1
+                        if show_progress:
+                            pbar.update(1)
+                        continue
                     if return_args:
                         if has_kwargs:
                             yield result, arg, kwarg
@@ -82,6 +102,13 @@ def parallel_execute(worker, args, kwargs=None, num_proc=1, show_progress=True, 
         for _ in range(n_active_proc): # wait for existing processes to finish
             result, proc_idx, arg, kwarg = queue.get()
             procs.pop(proc_idx)
+            if isinstance(result, WorkerException):
+                print(result.tb_str)
+                if raise_exception:
+                    raise result.exception
+                if show_progress:
+                    pbar.update(1)
+                continue
             if return_args:
                 if has_kwargs:
                     yield result, arg, kwarg

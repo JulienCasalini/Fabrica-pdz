@@ -1,0 +1,186 @@
+{
+  "success": true,
+  "scope": "dense exact insertion replay",
+  "insertion_segments": 6,
+  "insertion_samples": 796,
+  "intended_terminal_ground_contact_samples": 51,
+  "all_parts_final": true,
+  "table_bounds_cm": {
+    "lower": [
+      -55.5,
+      -87.7
+    ],
+    "upper": [
+      55.5,
+      27.3
+    ]
+  },
+  "support_footprints": {
+    "fixture": {
+      "lower_cm": [
+        -12.5,
+        -62.70000076
+      ],
+      "upper_cm": [
+        12.5,
+        -37.70000076
+      ],
+      "within_table": true
+    },
+    "pickup_part_0": {
+      "lower_cm": [
+        5.105548233440906,
+        -44.474764001986266
+      ],
+      "upper_cm": [
+        7.591822443029058,
+        -42.37069766311072
+      ],
+      "within_table": true
+    },
+    "final_part_0": {
+      "lower_cm": [
+        -4.004895,
+        -15.865202
+      ],
+      "upper_cm": [
+        -2.239475,
+        -14.115478
+      ],
+      "within_table": true
+    },
+    "pickup_part_1": {
+      "lower_cm": [
+        -7.591822443029063,
+        -62.61644234331814
+      ],
+      "upper_cm": [
+        6.8682057464922925,
+        -46.47476400198627
+      ],
+      "within_table": true
+    },
+    "final_part_1": {
+      "lower_cm": [
+        -6.004835,
+        -20.99028
+      ],
+      "upper_cm": [
+        5.995045,
+        -8.990400000000001
+      ],
+      "within_table": true
+    },
+    "pickup_part_2": {
+      "lower_cm": [
+        2.490493860866568,
+        -40.37069766311072
+      ],
+      "upper_cm": [
+        4.615026168897069,
+        -38.57069731741705
+      ],
+      "within_table": true
+    },
+    "final_part_2": {
+      "lower_cm": [
+        -6.009625,
+        -20.99323
+      ],
+      "upper_cm": [
+        -4.000165,
+        -18.98745
+      ],
+      "within_table": true
+    },
+    "pickup_part_3": {
+      "lower_cm": [
+        0.028595537256274284,
+        -44.47476400198627
+      ],
+      "upper_cm": [
+        3.105548233440918,
+        -42.674769332521976
+      ],
+      "within_table": true
+    },
+    "final_part_3": {
+      "lower_cm": [
+        3.980585,
+        -10.98157
+      ],
+      "upper_cm": [
+        6.009625,
+        -8.99911
+      ],
+      "within_table": true
+    },
+    "pickup_part_4": {
+      "lower_cm": [
+        -1.8421685930498422,
+        -40.67476365629259
+      ],
+      "upper_cm": [
+        0.49049386086657476,
+        -37.971793765639816
+      ],
+      "within_table": true
+    },
+    "final_part_4": {
+      "lower_cm": [
+        2.229685,
+        -15.865202
+      ],
+      "upper_cm": [
+        3.995105,
+        -14.115478
+      ],
+      "within_table": true
+    },
+    "pickup_part_5": {
+      "lower_cm": [
+        -7.591822443029059,
+        -40.67476365629259
+      ],
+      "upper_cm": [
+        -3.842168593049841,
+        -38.8747597400187
+      ],
+      "within_table": true
+    },
+    "final_part_5": {
+      "lower_cm": [
+        4.019765,
+        -21.01439
+      ],
+      "upper_cm": [
+        5.970445,
+        -18.96629
+      ],
+      "within_table": true
+    },
+    "pickup_part_6": {
+      "lower_cm": [
+        -6.5918224430290655,
+        -44.47476400198628
+      ],
+      "upper_cm": [
+        -2.971404462743731,
+        -42.674763656292605
+      ],
+      "within_table": true
+    },
+    "final_part_6": {
+      "lower_cm": [
+        -6.007785,
+        -10.99507
+      ],
+      "upper_cm": [
+        -4.002005,
+        -8.985610000000001
+      ],
+      "within_table": true
+    }
+  },
+  "failures": []
+}

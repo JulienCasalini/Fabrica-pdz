@@ -18,7 +18,7 @@ from assets.load import load_assembly_all_transformed, load_pos_quat_dict
 from assets.transform import get_pos_quat_from_pose, get_transform_from_path
 from planning.robot.util_grasp import Grasp, compute_antipodal_pairs, generate_gripper_states
 from planning.robot.geometry import load_gripper_meshes, transform_gripper_meshes, transform_part_mesh, transform_part_meshes, get_gripper_meshes_transforms, get_part_meshes_transforms, get_buffered_gripper_meshes, get_gripper_open_ratio, get_gripper_finger_names
-from planning.robot.workcell import get_assembly_center, get_fixture_min_y
+from planning.robot.workcell import get_assembly_center, get_fixture_min_y, get_fixture_blocking_size, get_fixture_blocking_height
 from planning.config import RETRACT_OPEN_RATIO, RETRACT_DELTA_NEAR
 from planning.run_fixture_gen import MAX_BIN_SIZE_BLOCKING
 from utils.seed import set_seed
@@ -60,7 +60,14 @@ class GraspGenerator:
         self.ground_col_manager = trimesh.collision.CollisionManager()
         ground_mesh = trimesh.creation.box((1000, 1000, 0.4)) # NOTE: 0.2cm safety
         self.ground_col_manager.add_object('ground', ground_mesh)
-        fixture_box = trimesh.creation.box((MAX_BIN_SIZE_BLOCKING[0], MAX_BIN_SIZE_BLOCKING[1], 100.0), transform=trimesh.transformations.translation_matrix([0, MAX_BIN_SIZE_BLOCKING[1] / 2 + get_fixture_min_y(arm_type), 50.0]))
+        fixture_size = get_fixture_blocking_size(arm_type)
+        fixture_height = get_fixture_blocking_height(arm_type)
+        fixture_box = trimesh.creation.box(
+            (fixture_size[0], fixture_size[1], fixture_height),
+            transform=trimesh.transformations.translation_matrix(
+                [0, fixture_size[1] / 2 + get_fixture_min_y(arm_type), fixture_height / 2]
+            ),
+        )
         self.ground_col_manager.add_object('fixture', fixture_box)
 
         # sampling budget
@@ -263,7 +270,7 @@ if __name__ == '__main__':
     parser = ArgumentParser()
     parser.add_argument('--assembly-dir', type=str, required=True, help='directory of assembly')
     parser.add_argument('--log-dir', type=str, required=True, help='directory to load precedence and save generated grasps')
-    parser.add_argument('--gripper', type=str, default='panda', choices=['panda', 'robotiq-85', 'robotiq-140'], help='gripper type')
+    parser.add_argument('--gripper', type=str, default='panda', choices=['panda', 'robotiq-85', 'robotiq-140', 'so-arm', 'pdz', 'pdz-mech', 'pdz-14', 'pdz-mech-14'], help='gripper type')
     parser.add_argument('--ft-sensor', default=False, action='store_true', help='force torque sensor installed')
     parser.add_argument('--max-n-grasp', type=int, default=None, help='maximum number of grasps per part')
     parser.add_argument('--n-surface-pt', type=int, default=200, help='number of surface point samples for generating antipodal pairs')

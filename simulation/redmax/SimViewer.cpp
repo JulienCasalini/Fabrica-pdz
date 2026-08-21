@@ -100,7 +100,8 @@ void SimViewer::initialize() {
     }
 
     // Set up timer and keyboard callback.
-    _timer = new SimViewerTimer(_sim, _sim->_viewer_options->_fps, _sim->_viewer_options->_speed);
+    _timer = new SimViewerTimer(_sim, _sim->_viewer_options->_fps,
+        _sim->_viewer_options->_speed, _sim->_viewer_options->_paused);
     option.SetPointerOption("timer", static_cast<void*>(_timer));
 
     // Set up keyboard handler

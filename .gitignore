@@ -208,3 +208,25 @@ __marimo__/
 
 # Planning related files:
 *.sdf
+
+# Generated planning runs are large and machine-local.  Keep only the compact,
+# validated KUKA + full-PDZ 8 mm reference run required by the reproduction
+# guide.  Rendering regenerates traj.npy, so that cache is deliberately omitted.
+logs/*
+!logs/kuka_pdz8_table111x115/
+!logs/kuka_pdz8_table111x115/**
+logs/kuka_pdz8_table111x115/**/traj.npy
+
+# Keep the reviewed KUKA/PDZ recordings, not historical render caches.
+records/*
+!records/opengl/
+records/opengl/*
+!records/opengl/kuka_pdz8_table111x115/
+!records/opengl/kuka_pdz8_table111x115/**
+
+# Generated learning exports are unrelated to the KUKA planning handoff and
+# can be recreated from planning output.
+learning/assets/fabrica/mesh/fabrica/
+learning/assets/fabrica/urdf/fabrica/
+learning/assets/fabrica/urdf/fabrica_franka/
+learning/assets/fabrica/yaml/fabrica_asset_info/

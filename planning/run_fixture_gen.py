@@ -17,9 +17,10 @@ from time import time
 from assets.load import load_pos_quat_dict
 from assets.transform import get_transform_matrix, get_transform_matrix_quat, mat_to_pos_quat, get_pos_euler_from_transform_matrix
 from planning.robot.geometry import load_part_meshes, load_gripper_meshes, transform_gripper_meshes, get_buffered_meshes
-from planning.robot.workcell import get_assembly_center, get_board_dx, get_fixture_min_y
+from planning.robot.workcell import get_assembly_center, get_board_dx, get_fixture_min_y, get_fixture_blocking_size, require_support_bounds_on_table
 from planning.run_seq_plan import SequencePlanner
 from planning.run_seq_opt import SequenceOptimizer
+from planning.config import OPEN_RATIO_REST, RETRACT_OPEN_RATIO
 from planning.utils.fixture_countersunk import generate_countersunk_pad
 
 
@@ -31,7 +32,7 @@ MIN_MOLD_DEPTH = 1.0 # minimum depth of the mold
 MOLD_EDGE_OFFSET_PART = [0.05, 0.05, 0.0] # offset from part edge to mold edge
 MOLD_EDGE_OFFSET_GRIPPER = [0.8, 0.8, 0.4] # offset from gripper edge to mold edge
 PART_BOUNDARY_OFFSET = 0.2 # offset from part boundary to part edge
-PART_GAP = 2.0 # gap between parts
+PART_GAP = 2.0 # gap between parts (adjusted per gripper in run_fixture_gen)
 MAX_BIN_SIZE_SINGLE = [8 * DX, 10 * DX] # maximum size of bin for rect pack (one print)
 MAX_BIN_SIZE_DOUBLE = [8 * DX, 20 * DX] # maximum size of bin for rect pack (two prints)
 MAX_BIN_SIZE_BLOCKING = [12 * DX, 20 * DX] # maximum size of bin for rect pack (blocking collision check)
@@ -126,8 +127,8 @@ def plot_packing(packer):
         plt.show()
 
 
-def run_bin_packing(pose_info, bin_size):
-    packer = newPacker(rotation=False)
+def run_bin_packing(pose_info, bin_size, rotation=False):
+    packer = newPacker(rotation=rotation)
 
     for part_id, part_pose_info in pose_info.items():
         packer.add_rect(part_pose_info['extent_x'] + PART_GAP, part_pose_info['extent_y'] + PART_GAP, part_id)
@@ -143,11 +144,18 @@ def run_bin_packing(pose_info, bin_size):
 
 def generate_pickup_pose(pose_info, min_fixture_y, render=False):
 
+    rotation = False
     packer = run_bin_packing(pose_info, MAX_BIN_SIZE_DOUBLE) # try big bin size
     if packer is None:
+        # fall back to allowing 90-degree yaw rotations of parts at pickup: a yaw
+        # rotation keeps the gripper approach vertical, so grasps stay valid; this
+        # rescues parts whose footprint is longer than the bin width
+        rotation = True
+        packer = run_bin_packing(pose_info, MAX_BIN_SIZE_DOUBLE, rotation=True)
+    if packer is None:
         return None, None # no feasible bin size
-    
-    packer = run_bin_packing(pose_info, MAX_BIN_SIZE_SINGLE) # try small bin size
+
+    packer = run_bin_packing(pose_info, MAX_BIN_SIZE_SINGLE, rotation=rotation) # try small bin size
     if packer is not None:
         max_bin_size = MAX_BIN_SIZE_SINGLE
     else:
@@ -168,7 +176,7 @@ def generate_pickup_pose(pose_info, min_fixture_y, render=False):
             if current_area >= best_bin_area:
                 continue
 
-            packer = run_bin_packing(pose_info, [bin_x, bin_y])
+            packer = run_bin_packing(pose_info, [bin_x, bin_y], rotation=rotation)
             if packer is not None:
                 best_packer = packer
                 best_bin_size = [bin_x, bin_y]
@@ -182,11 +190,20 @@ def generate_pickup_pose(pose_info, min_fixture_y, render=False):
     pickup_pose = {}
     for rect in packer[0]:
         part_id = rect.rid
+        extent_x, extent_y = pose_info[part_id]['extent_x'] + PART_GAP, pose_info[part_id]['extent_y'] + PART_GAP
+        center_x, center_y = pose_info[part_id]['center_x'], pose_info[part_id]['center_y']
+        rot_mat = pose_info[part_id]['rot_mat']
+        # detect whether the packer rotated this rect by 90 degrees (only possible in
+        # rotation fallback mode) and rotate the part pose about z accordingly
+        if rotation and abs(rect.width - extent_x) > 1e-6 and abs(rect.width - extent_y) < 1e-6:
+            rot_z90 = np.array([[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]])
+            rot_mat = rot_z90 @ rot_mat
+            center_x, center_y = -center_y, center_x
         part_transform = np.eye(4)
-        part_transform[:3, :3] = pose_info[part_id]['rot_mat']
+        part_transform[:3, :3] = rot_mat
         part_transform[:3, 3] = np.array([
-            rect.x + rect.width / 2 - pose_info[part_id]['center_x'] - bin_size[0] / 2,
-            rect.y + rect.height / 2 - pose_info[part_id]['center_y'] + min_fixture_y,
+            rect.x + rect.width / 2 - center_x - bin_size[0] / 2,
+            rect.y + rect.height / 2 - center_y + min_fixture_y,
             BOTTOM_THICKNESS - pose_info[part_id]['min_z']])
         pickup_pose[part_id] = get_pos_euler_from_transform_matrix(part_transform).tolist()
 
@@ -223,16 +240,24 @@ def generate_pickup_meshes(part_cfg_final, sequence, grasps_sequence, gripper_ty
             part_pickup_mat_hold = get_transform_matrix(pickup_pose[part_hold])
             gripper_pickup_mat_hold = part_pickup_mat_hold @ gripper_final_mat_hold
             gripper_hold_pickup_pos, gripper_hold_pickup_quat = mat_to_pos_quat(gripper_pickup_mat_hold)
-            gripper_meshes_hold_tight = transform_gripper_meshes(gripper_type, gripper_meshes, gripper_hold_pickup_pos, gripper_hold_pickup_quat, np.eye(4), grasp_hold.open_ratio - 0.05)
-            gripper_meshes_hold_loose = transform_gripper_meshes(gripper_type, gripper_meshes, gripper_hold_pickup_pos, gripper_hold_pickup_quat, np.eye(4), grasp_hold.open_ratio + 0.15)
+            gripper_meshes_hold_tight = transform_gripper_meshes(gripper_type, gripper_meshes, gripper_hold_pickup_pos, gripper_hold_pickup_quat, np.eye(4), max(grasp_hold.open_ratio - 0.05, 0.0))
+            hold_transport_open_ratio = max(
+                OPEN_RATIO_REST,
+                min(grasp_hold.open_ratio + RETRACT_OPEN_RATIO, 1.0),
+            )
+            gripper_meshes_hold_loose = transform_gripper_meshes(gripper_type, gripper_meshes, gripper_hold_pickup_pos, gripper_hold_pickup_quat, np.eye(4), hold_transport_open_ratio)
             gripper_meshes_pickup[part_hold] = trimesh.boolean.union([get_swept_mesh(gripper_meshes_hold_tight[gripper_part], gripper_meshes_hold_loose[gripper_part]) for gripper_part in gripper_meshes_hold_tight.keys()])
 
         gripper_final_mat_move = get_transform_matrix_quat(grasp_move_final.pos, grasp_move_final.quat)
         part_pickup_mat_move = get_transform_matrix(pickup_pose[part_move])
         gripper_pickup_mat_move = part_pickup_mat_move @ gripper_final_mat_move
         gripper_move_pickup_pos, gripper_move_pickup_quat = mat_to_pos_quat(gripper_pickup_mat_move)
-        gripper_meshes_move_tight = transform_gripper_meshes(gripper_type, gripper_meshes, gripper_move_pickup_pos, gripper_move_pickup_quat, np.eye(4), grasp_move_final.open_ratio - 0.05)
-        gripper_meshes_move_loose = transform_gripper_meshes(gripper_type, gripper_meshes, gripper_move_pickup_pos, gripper_move_pickup_quat, np.eye(4), grasp_move_final.open_ratio + 0.15)
+        gripper_meshes_move_tight = transform_gripper_meshes(gripper_type, gripper_meshes, gripper_move_pickup_pos, gripper_move_pickup_quat, np.eye(4), max(grasp_move_final.open_ratio - 0.05, 0.0))
+        move_transport_open_ratio = max(
+            OPEN_RATIO_REST,
+            min(grasp_move_final.open_ratio + RETRACT_OPEN_RATIO, 1.0),
+        )
+        gripper_meshes_move_loose = transform_gripper_meshes(gripper_type, gripper_meshes, gripper_move_pickup_pos, gripper_move_pickup_quat, np.eye(4), move_transport_open_ratio)
         gripper_meshes_pickup[part_move] = trimesh.boolean.union([get_swept_mesh(gripper_meshes_move_tight[gripper_part], gripper_meshes_move_loose[gripper_part]) for gripper_part in gripper_meshes_move_tight.keys()])
 
     return part_meshes_pickup, gripper_meshes_pickup
@@ -366,6 +391,12 @@ def run_fixture_gen(assembly_dir, log_dir, optimized, seed, render=False):
         grasps = pickle.load(fp)
     arm_type = grasps['arm']
 
+    # bulkier grippers need more clearance between parts on the pickup board,
+    # otherwise transport/switch goals at pickup collide with neighboring parts
+    global PART_GAP
+    if grasps['gripper'] == 'robotiq-140':
+        PART_GAP = 4.0
+
     tree_path = os.path.join(log_dir, 'tree_opt.pkl') if optimized else os.path.join(log_dir, 'tree.pkl')
     if not os.path.exists(tree_path):
         print(f'[run_fixture_gen] {tree_path} not found')
@@ -393,6 +424,9 @@ def run_fixture_gen(assembly_dir, log_dir, optimized, seed, render=False):
     part_pos_dict_final, part_quat_dict_final = load_pos_quat_dict(assembly_dir, transform='final')
     part_pos_dict_final = {part_id: part_pos_dict_final[part_id] + get_assembly_center(arm_type) for part_id in part_meshes_final.keys()}
     part_cfg_final = {'mesh': part_meshes_final, 'pos': part_pos_dict_final, 'quat': part_quat_dict_final}
+
+    for part_id, part_mesh in part_meshes_final.items():
+        require_support_bounds_on_table(arm_type, part_mesh.bounds, f'final part {part_id}')
 
     min_fixture_y = get_fixture_min_y(arm_type)
 
@@ -428,6 +462,15 @@ def run_fixture_gen(assembly_dir, log_dir, optimized, seed, render=False):
 
     # add countersunk pads to fixture
     fixture_mesh = add_countersunk_pads_to_fixture(fixture_mesh, min_fixture_y)
+    fixture_limit = get_fixture_blocking_size(arm_type)
+    if np.any(fixture_mesh.extents[:2] > fixture_limit + 1e-6):
+        raise ValueError(
+            f'fixture footprint {fixture_mesh.extents[:2].tolist()} cm exceeds '
+            f'configured KUKA limit {fixture_limit.tolist()} cm'
+        )
+    require_support_bounds_on_table(arm_type, fixture_mesh.bounds, 'fixture')
+    for part_id, part_mesh in part_meshes_pickup.items():
+        require_support_bounds_on_table(arm_type, part_mesh.bounds, f'pickup part {part_id}')
     fixture_size = fixture_mesh.vertices.max(axis=0)[:2] - fixture_mesh.vertices.min(axis=0)[:2]
     # print(f'assembly_dir: {assembly_dir}, fixture size: {fixture_size}, fixture area: {np.prod(fixture_size)}')
 

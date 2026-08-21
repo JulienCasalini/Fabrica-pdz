@@ -15,7 +15,7 @@ if __name__ == '__main__':
     parser = ArgumentParser()
     parser.add_argument('--assembly-dir', type=str, required=True)
     parser.add_argument('--log-dir', type=str, required=True)
-    parser.add_argument('--gripper', type=str, default='panda', choices=['panda', 'robotiq-85', 'robotiq-140'], help='gripper type')
+    parser.add_argument('--gripper', type=str, default='panda', choices=['panda', 'robotiq-85', 'robotiq-140', 'so-arm', 'pdz', 'pdz-mech', 'pdz-14', 'pdz-mech-14'], help='gripper type')
     parser.add_argument('--arm', type=str, default='panda')
     parser.add_argument('--ft-sensor', type=str, default='none', choices=['none', 'all', 'move', 'hold'], help='force torque sensor installed')
     parser.add_argument('--max-n-grasp', type=int, default=None, help='maximum number of grasps per part')

@@ -1,0 +1,205 @@
+<?xml version="1.0" ?>
+<!-- Kuka LBR IIWA 7 R800, arm-only (no gripper), adapted for Fabrica.
+     Derived from lbr_fri_ros2_stack (jazzy) lbr_description/urdf/iiwa7/iiwa7.urdf.
+     Visual/collision meshes have been baked into each link's own joint frame
+     (matching the convention used by assets/panda/panda.urdf), so no
+     <origin> is needed under <visual>/<collision> here. -->
+<robot name="kuka">
+  <link name="lbr_link_0">
+    <inertial>
+      <origin rpy="0 0 0" xyz="-0.012857 0.0 0.069964"/>
+      <mass value="4.855658"/>
+      <inertia ixx="0.017839" ixy="0.0" ixz="0.000781" iyy="0.022294" iyz="0.0" izz="0.021334"/>
+    </inertial>
+    <visual>
+      <geometry>
+        <mesh filename="visual/link0.obj"/>
+      </geometry>
+    </visual>
+    <collision>
+      <geometry>
+        <mesh filename="collision/link0.obj"/>
+      </geometry>
+    </collision>
+  </link>
+  <joint name="lbr_A1" type="revolute">
+    <origin rpy="0 0 0" xyz="0.0 0.0 0.1475"/>
+    <parent link="lbr_link_0"/>
+    <child link="lbr_link_1"/>
+    <axis xyz="0.0 0.0 1.0"/>
+    <limit effort="200" lower="-2.949606435870417" upper="2.949606435870417" velocity="1.710422666954443"/>
+  </joint>
+  <link name="lbr_link_1">
+    <inertial>
+      <origin rpy="0 0 0" xyz="0.0 -0.034819 0.123299"/>
+      <mass value="3.394011"/>
+      <inertia ixx="0.021383" ixy="0.0" ixz="0.0" iyy="0.020403" iyz="0.003797" izz="0.007563"/>
+    </inertial>
+    <visual>
+      <geometry>
+        <mesh filename="visual/link1.obj"/>
+      </geometry>
+    </visual>
+    <collision>
+      <geometry>
+        <mesh filename="collision/link1.obj"/>
+      </geometry>
+    </collision>
+  </link>
+  <joint name="lbr_A2" type="revolute">
+    <origin rpy="0 0 0" xyz="0.0 -0.0105 0.1925"/>
+    <parent link="lbr_link_1"/>
+    <child link="lbr_link_2"/>
+    <axis xyz="0.0 1.0 0.0"/>
+    <limit effort="200" lower="-2.076941809873252" upper="2.076941809873252" velocity="1.710422666954443"/>
+  </joint>
+  <link name="lbr_link_2">
+    <inertial>
+      <origin rpy="0 0 0" xyz="0.0 0.039793 0.086944"/>
+      <mass value="4.031991"/>
+      <inertia ixx="0.031697" ixy="0.0" ixz="0.0" iyy="0.03008" iyz="0.005889" izz="0.009666"/>
+    </inertial>
+    <visual>
+      <geometry>
+        <mesh filename="visual/link2.obj"/>
+      </geometry>
+    </visual>
+    <collision>
+      <geometry>
+        <mesh filename="collision/link2.obj"/>
+      </geometry>
+    </collision>
+  </link>
+  <joint name="lbr_A3" type="revolute">
+    <origin rpy="0 0 0" xyz="0.0 0.0105 0.2075"/>
+    <parent link="lbr_link_2"/>
+    <child link="lbr_link_3"/>
+    <axis xyz="0.0 0.0 1.0"/>
+    <limit effort="200" lower="-2.949606435870417" upper="2.949606435870417" velocity="1.7453292519943295"/>
+  </joint>
+  <link name="lbr_link_3">
+    <inertial>
+      <origin rpy="0 0 0" xyz="0.0 0.034819 0.123299"/>
+      <mass value="3.394011"/>
+      <inertia ixx="0.021383" ixy="0.0" ixz="0.0" iyy="0.020403" iyz="-0.003797" izz="0.007563"/>
+    </inertial>
+    <visual>
+      <geometry>
+        <mesh filename="visual/link3.obj"/>
+      </geometry>
+    </visual>
+    <collision>
+      <geometry>
+        <mesh filename="collision/link3.obj"/>
+      </geometry>
+    </collision>
+  </link>
+  <joint name="lbr_A4" type="revolute">
+    <origin rpy="0 0 0" xyz="0.0 0.0105 0.1925"/>
+    <parent link="lbr_link_3"/>
+    <child link="lbr_link_4"/>
+    <axis xyz="0.0 -1.0 0.0"/>
+    <limit effort="200" lower="-2.076941809873252" upper="2.076941809873252" velocity="2.2689280275926285"/>
+  </joint>
+  <link name="lbr_link_4">
+    <inertial>
+      <origin rpy="0 0 0" xyz="0.0 -0.039793 0.086944"/>
+      <mass value="4.031989"/>
+      <inertia ixx="0.031695" ixy="0.0" ixz="0.0" iyy="0.030079" iyz="-0.005889" izz="0.009665"/>
+    </inertial>
+    <visual>
+      <geometry>
+        <mesh filename="visual/link4.obj"/>
+      </geometry>
+    </visual>
+    <collision>
+      <geometry>
+        <mesh filename="collision/link4.obj"/>
+      </geometry>
+    </collision>
+  </link>
+  <joint name="lbr_A5" type="revolute">
+    <origin rpy="0 0 0" xyz="0.0 -0.0105 0.2075"/>
+    <parent link="lbr_link_4"/>
+    <child link="lbr_link_5"/>
+    <axis xyz="0.0 0.0 1.0"/>
+    <limit effort="200" lower="-2.949606435870417" upper="2.949606435870417" velocity="2.443460952792061"/>
+  </joint>
+  <link name="lbr_link_5">
+    <inertial>
+      <origin rpy="0 0 0" xyz="0.0 -0.029824 0.076267"/>
+      <mass value="1.529239"/>
+      <inertia ixx="0.008485" ixy="0.0" ixz="0.0" iyy="0.007136" iyz="0.002806" izz="0.003848"/>
+    </inertial>
+    <visual>
+      <geometry>
+        <mesh filename="visual/link5.obj"/>
+      </geometry>
+    </visual>
+    <collision>
+      <geometry>
+        <mesh filename="collision/link5.obj"/>
+      </geometry>
+    </collision>
+  </link>
+  <joint name="lbr_A6" type="revolute">
+    <origin rpy="0 0 0" xyz="0.0 -0.0707 0.1925"/>
+    <parent link="lbr_link_5"/>
+    <child link="lbr_link_6"/>
+    <axis xyz="0.0 1.0 0.0"/>
+    <limit effort="200" lower="-2.076941809873252" upper="2.076941809873252" velocity="3.141592653589793"/>
+  </joint>
+  <link name="lbr_link_6">
+    <inertial>
+      <origin rpy="0 0 0" xyz="0.0 0.07102 0.00495"/>
+      <mass value="2.403626"/>
+      <inertia ixx="0.007067" ixy="0.0" ixz="0.0" iyy="0.006804" iyz="0.000311" izz="0.004629"/>
+    </inertial>
+    <visual>
+      <geometry>
+        <mesh filename="visual/link6.obj"/>
+      </geometry>
+    </visual>
+    <collision>
+      <geometry>
+        <mesh filename="collision/link6.obj"/>
+      </geometry>
+    </collision>
+  </link>
+  <joint name="lbr_A7" type="revolute">
+    <origin rpy="0 0 0" xyz="0.0 0.0707 0.091"/>
+    <parent link="lbr_link_6"/>
+    <child link="lbr_link_7"/>
+    <axis xyz="0.0 0.0 1.0"/>
+    <limit effort="200" lower="-3.036872898470133" upper="3.036872898470133" velocity="3.141592653589793"/>
+  </joint>
+  <link name="lbr_link_7">
+    <inertial>
+      <origin rpy="0 0 0" xyz="3.0000e-06 -2.0000e-06 1.3782e-02"/>
+      <mass value="0.259474"/>
+      <inertia ixx="0.000171" ixy="0.0" ixz="0.0" iyy="0.000171" iyz="0.0" izz="0.000299"/>
+    </inertial>
+    <visual>
+      <geometry>
+        <mesh filename="visual/link7.obj"/>
+      </geometry>
+    </visual>
+    <collision>
+      <geometry>
+        <mesh filename="collision/link7.obj"/>
+      </geometry>
+    </collision>
+  </link>
+  <joint name="lbr_joint_ee" type="fixed">
+    <origin rpy="0 0 0" xyz="0 0 0.035"/>
+    <parent link="lbr_link_7"/>
+    <child link="lbr_link_ee"/>
+  </joint>
+  <link name="lbr_link_ee">
+    <inertial>
+      <origin rpy="0 0 0" xyz="0 0 0"/>
+      <mass value="0.0"/>
+      <inertia ixx="0.1" ixy="0" ixz="0" iyy="0.1" iyz="0" izz="0.1"/>
+    </inertial>
+  </link>
+</robot>

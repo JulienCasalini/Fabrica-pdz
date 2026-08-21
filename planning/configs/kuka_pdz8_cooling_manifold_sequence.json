@@ -1,0 +1,10 @@
+{
+  "disassembly": [
+    {"move": "3", "hold": "1", "move_grasp": 2479, "hold_grasp": 187},
+    {"move": "4", "hold": "1", "move_grasp": 1712, "hold_grasp": 79},
+    {"move": "0", "hold": "1", "move_grasp": 1731, "hold_grasp": 103},
+    {"move": "5", "hold": "1", "move_grasp": 2259, "hold_grasp": 128},
+    {"move": "6", "hold": "1", "move_grasp": 1891, "hold_grasp": 187},
+    {"move": "2", "hold": "1", "move_grasp": 1337, "hold_grasp": 103}
+  ]
+}

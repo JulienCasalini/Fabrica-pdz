@@ -24,6 +24,10 @@ elif [ "$SETUP" == "ur5e" ]; then
   ARM="ur5e"
   GRIPPER="robotiq-85"
   FT_SENSOR="none"
+elif [ "$SETUP" == "kuka" ]; then
+  ARM="kuka"
+  GRIPPER="robotiq-140"
+  FT_SENSOR="none"
 else
   echo "Error: Unsupported SETUP value '$SETUP'. Please use 'panda' or 'xarm7' or 'ur5e'."
   exit 1

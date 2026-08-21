@@ -25,6 +25,14 @@
 
 **Fabrica** is an autonomous robotic assembly system capable of planning and executing multi-step contact-rich assembly of general objects without human demonstrations.
 
+## KUKA + full PDZ 8 mm reproduction
+
+The table-constrained plans for the Plumber's block and cooling manifold, their
+validated artifacts, and clean-machine instructions are documented in
+[`REPRODUCE_KUKA_PDZ8.md`](REPRODUCE_KUKA_PDZ8.md).  This is the entry point for
+the `dual-arm-kuka` branch; the generic instructions below describe the
+upstream Fabrica workflows.
+
 ## 🔧 Installation
 
 ### 1. Clone repository

@@ -105,6 +105,7 @@ public:
         Matrix4 _E_g;
         bool _record;
         std::string _record_folder;
+        bool _paused;   // whether to start replay paused
         bool _loop;     // whether loop the replay
         bool _infinite; // whether to replay until close the window
 
@@ -119,6 +120,7 @@ public:
             _E_g.topLeftCorner(3, 3).setIdentity();
             _E_g.topRightCorner(3, 1) = Vector3::UnitZ() * -2.;
             _record = false;
+            _paused = false;
             _loop = true;
             _infinite = true;
         }

@@ -208,6 +208,25 @@ def quat_to_euler(quat):
     return Rotation.from_quat(quat[[1, 2, 3, 0]]).as_euler('xyz')
 
 
+def truncate_path_to_window(path, window):
+    '''
+    Truncate a disassembly path (list of [x,y,z,euler...] poses, starting at the
+    assembled pose) to the prefix within `window` cm of displacement from the start.
+    Used when parts are handed to the arm pre-gripped near the assembly, so only
+    the insertion segment (not the full removal excursion) must be feasible.
+    '''
+    path = np.asarray(path, dtype=float)
+    if len(path) < 2:
+        return path
+    start = path[0, :3]
+    keep = 2
+    for i in range(2, len(path)):
+        if np.linalg.norm(path[i, :3] - start) > window:
+            break
+        keep = i + 1
+    return path[:keep]
+
+
 def get_transform_from_path(path, n_sample=None):
     if n_sample is not None:
         indices = np.linspace(0, len(path) - 1, n_sample, dtype=int)

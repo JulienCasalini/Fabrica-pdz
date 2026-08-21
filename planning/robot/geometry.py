@@ -4,6 +4,7 @@ import sys
 project_base_dir = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
 sys.path.append(project_base_dir)
 
+import re
 import numpy as np
 from scipy.spatial.transform import Rotation as R
 import trimesh
@@ -140,6 +141,81 @@ def get_robotiq_140_grasp_base_offset(open_ratio):
     return 1.5 + 3.8 + np.sin(0.8680 + (1 - open_ratio) * 0.8757) * 10 + 5.4905 + 1.0 # NOTE: extra 1.0 for finger tip
 
 
+def get_so_arm_grasp_base_offset():
+    # SO-ARM100/101 parallel gripper (prismatic jaws): mount plane to grip line;
+    # jaws reach z=13.5, grip 2mm from the tip so thin table-lying parts can be
+    # pinched without the pads poking the table
+    return 13.3
+
+
+def get_so_arm_basis_directions():
+    return [0, 0, -1], [0, 1, 0]
+
+
+def get_so_arm_open_ratio(antipodal_points):
+    antipodal_points = np.array(antipodal_points, dtype=float)
+    antipodal_width = np.linalg.norm(antipodal_points[1] - antipodal_points[0])
+    open_ratio = (antipodal_width + 0.1) / 7.4  # URDF jaw travel: 2 x 3.7cm; pads overlap 1mm when closed
+    if open_ratio > 1:
+        return None
+    return open_ratio
+
+
+def get_so_arm_finger_states(open_ratio):
+    extent = 3.7 * open_ratio
+    return {
+        'soarm_left_jaw': [-extent],
+        'soarm_right_jaw': [extent],
+    }
+
+
+# PDZ Slim belt-driven parallel gripper, 8mm TPU pads. Meshes are authored in the
+# flange frame at the closed pose: +Z out of the flange, +X the opening axis.
+# Variant suffixes: '-mech' is the reduced experimental model; full variants retain
+# the chassis/rear structure and add the separately authored D405 collision box.
+# '-14' swaps the 8mm pads for 14mm ones.
+PDZ_JAW_TRAVEL = 3.2 # per-finger stroke
+PDZ_BARE_FINGER_GAP = 2.8 # gap between the bare finger recesses at the closed stop
+
+
+def get_pdz_pad_thickness(gripper_type):
+    return 1.4 if '-14' in gripper_type else 0.8
+
+
+def get_pdz_pad_gap_closed(gripper_type):
+    return PDZ_BARE_FINGER_GAP - 2 * get_pdz_pad_thickness(gripper_type)
+
+
+def get_pdz_grasp_base_offset():
+    # pads end at z=15.05, grip 2mm back from the tip so thin parts lying on the
+    # board can be pinched without the pads reaching under it
+    return 14.85
+
+
+def get_pdz_basis_directions():
+    # +X is the opening axis in the mesh frame. Remounting the gripper on the flange
+    # bolt circle rotates the meshes and this vector together, which cancels out in
+    # the world placement, so a remount only shifts the A7 angle the arm needs.
+    return [0, 0, -1], [1, 0, 0]
+
+
+def get_pdz_open_ratio(antipodal_points, gripper_type='pdz'):
+    antipodal_points = np.array(antipodal_points, dtype=float)
+    antipodal_width = np.linalg.norm(antipodal_points[1] - antipodal_points[0])
+    open_ratio = (antipodal_width - get_pdz_pad_gap_closed(gripper_type)) / (2 * PDZ_JAW_TRAVEL)
+    if open_ratio > 1 or open_ratio < 0: # the pads cannot close past the closed gap
+        return None
+    return open_ratio
+
+
+def get_pdz_finger_states(open_ratio):
+    extent = PDZ_JAW_TRAVEL * open_ratio
+    return {
+        'pdz_left_finger': [extent],
+        'pdz_right_finger': [extent],
+    }
+
+
 def get_gripper_grasp_base_offset(gripper_type, open_ratio, delta=0.0):
     if gripper_type == 'panda':
         return get_panda_grasp_base_offset() + delta
@@ -147,6 +223,10 @@ def get_gripper_grasp_base_offset(gripper_type, open_ratio, delta=0.0):
         return get_robotiq_85_grasp_base_offset(open_ratio) + delta
     elif gripper_type == 'robotiq-140':
         return get_robotiq_140_grasp_base_offset(open_ratio) + delta
+    elif gripper_type == 'so-arm':
+        return get_so_arm_grasp_base_offset() + delta
+    elif gripper_type.startswith('pdz'):
+        return get_pdz_grasp_base_offset() + delta
     else:
         raise NotImplementedError
 
@@ -170,6 +250,10 @@ def get_gripper_basis_directions(gripper_type):
         return get_robotiq_85_basis_directions()
     elif gripper_type == 'robotiq-140':
         return get_robotiq_140_basis_directions()
+    elif gripper_type == 'so-arm':
+        return get_so_arm_basis_directions()
+    elif gripper_type.startswith('pdz'):
+        return get_pdz_basis_directions()
     else:
         raise NotImplementedError
 
@@ -209,6 +293,10 @@ def get_gripper_open_ratio(gripper_type, antipodal_points):
         return get_robotiq_85_open_ratio(antipodal_points)
     elif gripper_type == 'robotiq-140':
         return get_robotiq_140_open_ratio(antipodal_points)
+    elif gripper_type == 'so-arm':
+        return get_so_arm_open_ratio(antipodal_points)
+    elif gripper_type.startswith('pdz'):
+        return get_pdz_open_ratio(antipodal_points, gripper_type)
     else:
         raise NotImplementedError
     
@@ -250,6 +338,10 @@ def get_gripper_finger_states(gripper_type, open_ratio, suffix=None):
         finger_states = get_robotiq_85_finger_states(open_ratio)
     elif gripper_type == 'robotiq-140':
         finger_states = get_robotiq_140_finger_states(open_ratio)
+    elif gripper_type == 'so-arm':
+        finger_states = get_so_arm_finger_states(open_ratio)
+    elif gripper_type.startswith('pdz'):
+        finger_states = get_pdz_finger_states(open_ratio)
     else:
         raise NotImplementedError
     if suffix is not None:
@@ -262,6 +354,10 @@ def get_gripper_base_name(gripper_type, suffix=None):
         name = 'panda_hand'
     elif gripper_type in ['robotiq-85', 'robotiq-140']:
         name = 'robotiq_base'
+    elif gripper_type == 'so-arm':
+        name = 'soarm_base'
+    elif gripper_type.startswith('pdz'):
+        name = 'pdz_base'
     else:
         raise NotImplementedError
     if suffix is not None:
@@ -287,6 +383,12 @@ def get_gripper_hand_names(gripper_type, suffix=None):
                 for link in ['knuckle', 'finger']:
                     name = f'{side_i}_{side_j}_{link}'
                     names.append(f'robotiq_{name}')
+    elif gripper_type == 'so-arm':
+        names = ['soarm_base']
+    elif gripper_type.startswith('pdz'):
+        names = ['pdz_base']
+        if '-mech' not in gripper_type:
+            names.append('pdz_d405')
     else:
         raise NotImplementedError
     if suffix is not None:
@@ -303,6 +405,10 @@ def get_gripper_knuckle_names(gripper_type, suffix=None): # NOTE: for avoiding g
             for side_j in ['outer', 'inner']:
                 name = f'{side_i}_{side_j}_knuckle'
                 names.append(f'robotiq_{name}')
+    elif gripper_type == 'so-arm':
+        names = []
+    elif gripper_type.startswith('pdz'):
+        names = []
     else:
         raise NotImplementedError
     if suffix is not None:
@@ -317,6 +423,10 @@ def get_gripper_finger_names(gripper_type, suffix=None):
         names = ['robotiq_left_inner_finger', 'robotiq_right_inner_finger']
     elif gripper_type == 'robotiq-140':
         names = ['robotiq_left_pad', 'robotiq_right_pad']
+    elif gripper_type == 'so-arm':
+        names = ['soarm_left_jaw', 'soarm_right_jaw']
+    elif gripper_type.startswith('pdz'):
+        names = ['pdz_left_finger', 'pdz_right_finger']
     else:
         raise NotImplementedError
     if suffix is not None:
@@ -358,6 +468,29 @@ def load_robotiq_140_meshes(asset_folder, visual=False):
     return meshes
 
 
+def load_so_arm_meshes(asset_folder, visual=False):
+    meshes = {}
+    dir_name = 'visual' if visual else 'collision'
+    meshes['soarm_base'] = trimesh.load(os.path.join(asset_folder, 'so_arm', dir_name, 'base.obj'))
+    meshes['soarm_left_jaw'] = trimesh.load(os.path.join(asset_folder, 'so_arm', dir_name, 'jaw_left.obj'))
+    meshes['soarm_right_jaw'] = trimesh.load(os.path.join(asset_folder, 'so_arm', dir_name, 'jaw_right.obj'))
+    return meshes
+
+
+def load_pdz_meshes(asset_folder, visual=False, variant='pdz'):
+    meshes = {}
+    dir_name = 'visual' if visual else 'collision'
+    folder = variant.replace('-', '_')
+    meshes['pdz_base'] = trimesh.load(os.path.join(asset_folder, folder, dir_name, 'base.obj'))
+    meshes['pdz_left_finger'] = trimesh.load(os.path.join(asset_folder, folder, dir_name, 'finger_left.obj'))
+    meshes['pdz_right_finger'] = trimesh.load(os.path.join(asset_folder, folder, dir_name, 'finger_right.obj'))
+    # The D405 is a separate fixed link in the source URDF, so it is not part of
+    # base.obj. Include its flange-frame box only in the complete collision model.
+    if not visual and '-mech' not in variant:
+        meshes['pdz_d405'] = trimesh.load(os.path.join(asset_folder, folder, dir_name, 'd405.obj'))
+    return meshes
+
+
 def get_ft_sensor_spec():
     return {'radius': 3.75, 'height': 3.0} # NOTE: hardcoded values for robotiq sensor
 
@@ -374,6 +507,10 @@ def load_gripper_meshes(gripper_type, asset_folder, has_ft_sensor=False, visual=
         gripper_meshes =  load_robotiq_85_meshes(asset_folder, visual=visual)
     elif gripper_type == 'robotiq-140':
         gripper_meshes =  load_robotiq_140_meshes(asset_folder, visual=visual)
+    elif gripper_type == 'so-arm':
+        gripper_meshes = load_so_arm_meshes(asset_folder, visual=visual)
+    elif gripper_type.startswith('pdz'):
+        gripper_meshes = load_pdz_meshes(asset_folder, visual=visual, variant=gripper_type)
     else:
         raise NotImplementedError
     if has_ft_sensor:
@@ -450,6 +587,22 @@ def get_ft_sensor_mesh_transform(gripper_type):
     return transform
 
 
+def get_so_arm_meshes_transforms(meshes, open_ratio):
+    transforms = {k: np.eye(4) for k in meshes.keys()}
+    extent = 3.7 * open_ratio
+    transforms['soarm_left_jaw'] = get_translate_matrix([0, -extent, 0])
+    transforms['soarm_right_jaw'] = get_translate_matrix([0, extent, 0])
+    return transforms
+
+
+def get_pdz_meshes_transforms(meshes, open_ratio):
+    transforms = {k: np.eye(4) for k in meshes.keys()}
+    extent = PDZ_JAW_TRAVEL * open_ratio
+    transforms['pdz_left_finger'] = get_translate_matrix([-extent, 0, 0])
+    transforms['pdz_right_finger'] = get_translate_matrix([extent, 0, 0])
+    return transforms
+
+
 def get_gripper_meshes_transforms(gripper_type, meshes, pos, quat, pose, open_ratio):
     if gripper_type == 'panda':
         transforms = get_panda_meshes_transforms(meshes, open_ratio)
@@ -457,6 +610,10 @@ def get_gripper_meshes_transforms(gripper_type, meshes, pos, quat, pose, open_ra
         transforms = get_robotiq_85_meshes_transforms(meshes, open_ratio)
     elif gripper_type == 'robotiq-140':
         transforms = get_robotiq_140_meshes_transforms(meshes, open_ratio)
+    elif gripper_type == 'so-arm':
+        transforms = get_so_arm_meshes_transforms(meshes, open_ratio)
+    elif gripper_type.startswith('pdz'):
+        transforms = get_pdz_meshes_transforms(meshes, open_ratio)
     else:
         raise NotImplementedError
     
@@ -509,6 +666,13 @@ def load_arm_meshes(arm_type, asset_folder, visual=False, convex=True, combined=
             for name in linknames:
                 filename = name.replace('_link', '').replace('_', '')
                 meshes[name] = trimesh.load(os.path.join(asset_folder, 'ur5e', 'collision', f'{filename}.obj'))
+    elif arm_type == 'kuka':
+        if visual:
+            for i in range(0, 8):
+                meshes[f'lbr_link_{i}'] = trimesh.load(os.path.join(asset_folder, 'kuka', 'visual', f'link{i}.obj'))
+        else:
+            for i in range(0, 8):
+                meshes[f'lbr_link_{i}'] = trimesh.load(os.path.join(asset_folder, 'kuka', 'collision', f'link{i}.obj'))
     else:
         raise NotImplementedError
     if not visual and convex:

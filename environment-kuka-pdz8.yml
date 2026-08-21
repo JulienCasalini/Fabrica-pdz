@@ -1,0 +1,42 @@
+name: fabrica-kuka-pdz8
+channels:
+  - conda-forge
+  - defaults
+dependencies:
+  - graphviz=2.49.0
+  - pip=24.2
+  - pygraphviz=1.9
+  - python=3.10.0
+  - pip:
+      - gym==0.26.2
+      - ikpy==3.4.2
+      - imageio==2.36.0
+      - imageio-ffmpeg==0.5.1
+      - jaxtyping==0.3.7
+      - lxml==6.0.2
+      - manifold3d==3.5.0
+      - mapbox-earcut==2.0.0
+      - matplotlib==3.10.8
+      - matplotlib-inline==0.1.7
+      - moviepy==1.0.3
+      - networkx==3.4.2
+      - numpy==1.26.4
+      - numpy-stl==3.1.2
+      - opencv-python==4.11.0.86
+      - Pillow==12.1.1
+      - protobuf==3.20.3
+      - pydot==3.0.2
+      - pyglet==1.5.31
+      - PyOpenGL==3.1.0
+      - pywavefront==1.3.3
+      - pyyaml==6.0.2
+      - python-dateutil==2.9.0.post0
+      - python-fcl==0.7.0.6
+      - pytz==2024.2
+      - rectpack==0.2.2
+      - rtree==1.4.1
+      - scipy==1.15.3
+      - shapely==2.1.2
+      - sortedcontainers==2.4.0
+      - tqdm==4.66.5
+      - trimesh==4.12.2

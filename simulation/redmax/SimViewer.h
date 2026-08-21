@@ -10,12 +10,12 @@ class SimViewer;
 
 class SimViewerTimer : public opengl_viewer::Timer {
 public:
-    SimViewerTimer(Simulation* sim, int fps = 25, dtype speed = 1.) : opengl_viewer::Timer() {
+    SimViewerTimer(Simulation* sim, int fps = 25, dtype speed = 1., bool paused = false) : opengl_viewer::Timer() {
         _sim = sim;
         _fps = fps;
         _dt = 1. / fps;
         _speed = speed;
-        _paused = false;
+        _paused = paused;
     }   
 
     const float CurrentTime();

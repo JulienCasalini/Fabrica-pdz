@@ -83,8 +83,10 @@ class TimeStamp:
     def __init__(self):
         self.start_time = time.time()
 
-    def print(self, msg):
+    def print(self, msg, *args):
         current_time = time.time()
+        if args:
+            msg = ' '.join([str(msg)] + [str(a) for a in args])
         print(f'{msg} | time: {current_time - self.start_time:.3f} sec')
 
 def time_it(func):

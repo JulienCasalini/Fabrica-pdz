@@ -235,16 +235,14 @@ def convert_from_urdf_to_redmax(urdf_path: str, redmax_path: str) -> bool:
         collision_mesh = trimesh.load_mesh(os.path.join(urdf_folder, collision_mesh_path), file_type = 'obj')
         if isinstance(collision_mesh, trimesh.Scene):
             collision_mesh = collision_mesh.dump(concatenate=True)
+        if export_unit == 'cm-g':
+            collision_mesh.vertices = collision_mesh.vertices * 100.
         contact_fp = open(os.path.join(redmax_contacts_folder, redmax_contacts_filename), 'w')
         contact_fp.write('{}\n'.format(collision_mesh.vertices.shape[0]))
         with open(os.path.join(redmax_collision_mesh_folder, mesh_filename), 'w', encoding = 'utf-8') as f:
             collision_mesh.export(f, file_type = 'obj')
-        if export_unit == 'cm-g':
-            for i in range(collision_mesh.vertices.shape[0]):
-                contact_fp.write('{} {} {}\n'.format(collision_mesh.vertices[i][0] * 100., collision_mesh.vertices[i][1] * 100., collision_mesh.vertices[i][2] * 100.))
-        else:
-            for i in range(collision_mesh.vertices.shape[0]):
-                contact_fp.write('{} {} {}\n'.format(collision_mesh.vertices[i][0], collision_mesh.vertices[i][1], collision_mesh.vertices[i][2]))
+        for i in range(collision_mesh.vertices.shape[0]):
+            contact_fp.write('{} {} {}\n'.format(collision_mesh.vertices[i][0], collision_mesh.vertices[i][1], collision_mesh.vertices[i][2]))
         contact_fp.close()
 
     # find root(s) and export xml

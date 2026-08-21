@@ -21,8 +21,9 @@ set(EXTERNAL_HEADER
 
 include_directories(${EXTERNAL_HEADER})
 
-# libigl
-add_subdirectory(libigl)
+# libigl is used header-only through EXTERNAL_HEADER.  Adding its CMake project
+# also builds libigl's bundled GLFW/ImGui targets, which collide with the
+# RedMax-specific GLFW/ImGui targets below on a clean build.
 
 # tiny obj loader
 add_subdirectory(tiny_obj_loader)
@@ -50,6 +51,10 @@ add_definitions(
 )
 
 ### GLFW ###
+set(GLFW_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(GLFW_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(GLFW_BUILD_DOCS OFF CACHE BOOL "" FORCE)
+set(GLFW_INSTALL OFF CACHE BOOL "" FORCE)
 add_subdirectory(glfw)
 
 include_directories(
@@ -125,4 +130,3 @@ if(APPLE)
     ${COREVIDEO_LIBRARY}
   )
 endif(APPLE)
-

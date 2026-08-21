@@ -4,7 +4,7 @@ ARM_BUFFER = 1.0  # buffer distance for robot arm collision checking (cm)
 
 RETRACT_OPEN_RATIO = 0.1  # extra open ratio for retract grasp
 RETRACT_DELTA_NEAR = 1.0 # incremental distance for retract grasp when near
-RETRACT_DELTA_FAR = 5.0 # incremental distance for retract grasp when far away
+RETRACT_DELTA_FAR = 0.5 # fine Cartesian pickup/placement clearance step
 
 CHECK_GRIPPERS_INTERLOCK = False # whether to check grippers interlock during dual-arm planning
 

@@ -87,7 +87,7 @@ def get_camera_option(option):
     return camera_lookat, camera_pos
 
 
-def render_motion_plan(assembly_dir, log_dir, record_path=None, make_gif=False, camera_lookat=None, camera_pos=None, body_color_map=None, seed=0, fps=None):
+def render_motion_plan(assembly_dir, log_dir, record_path=None, make_gif=False, camera_lookat=None, camera_pos=None, body_color_map=None, seed=0, fps=None, frame_stride=1, pause_at_start=False):
 
     grasps_path = os.path.join(log_dir, 'grasps.pkl')
     if not os.path.exists(grasps_path):
@@ -202,13 +202,27 @@ def render_motion_plan(assembly_dir, log_dir, record_path=None, make_gif=False, 
             q_curr[finger_dof_start:finger_dof_end] = finger_states
             q_his.append(q_curr)
 
+    if frame_stride < 1:
+        raise ValueError('frame_stride must be at least 1')
+    if frame_stride > 1:
+        final_state = q_his[-1]
+        q_his = q_his[::frame_stride]
+        # Slicing only includes the final assembly pose when it happens to land
+        # exactly on the stride.  Always retain it for faithful plan review.
+        if q_his[-1] is not final_state:
+            q_his.append(final_state)
+
     sim.set_state_his(q_his, [np.zeros_like(q_his[0]) for _ in range(len(q_his))])
 
     if record_path is not None:
         SimRenderer.replay(sim, record=True, record_path=record_path, make_video=not make_gif, fps=fps)
     else:
-        sim.viewer_options.loop = False
-        sim.viewer_options.infinite = False
+        sim.viewer_options.paused = pause_at_start
+        # A paused interactive replay should remain available until its window
+        # is closed and loop after the user starts it.  Preserve the historical
+        # one-shot behavior for ordinary non-recorded replay calls.
+        sim.viewer_options.loop = pause_at_start
+        sim.viewer_options.infinite = pause_at_start
         sim.replay()
 
     sim_matrices = sim.export_replay_matrices()
@@ -228,6 +242,10 @@ if __name__ == '__main__':
     parser.add_argument('--camera-pos', type=float, nargs=3, default=None)
     parser.add_argument('--seed', type=int, default=0)
     parser.add_argument('--fps', type=int, default=30)
+    parser.add_argument('--frame-stride', type=int, default=1,
+        help='record every Nth planned state while always retaining the final state')
+    parser.add_argument('--pause-at-start', action='store_true',
+        help='open an interactive replay paused on its first state (Space toggles playback)')
     args = parser.parse_args()
     
     camera_lookat, camera_pos = get_camera_option(args.camera_option)
@@ -237,4 +255,4 @@ if __name__ == '__main__':
         camera_pos = args.camera_pos
     
     render_motion_plan(args.assembly_dir, args.log_dir, 
-        record_path=args.record_path, make_gif=args.make_gif, camera_lookat=camera_lookat, camera_pos=camera_pos, seed=args.seed, fps=args.fps)
+        record_path=args.record_path, make_gif=args.make_gif, camera_lookat=camera_lookat, camera_pos=camera_pos, seed=args.seed, fps=args.fps, frame_stride=args.frame_stride, pause_at_start=args.pause_at_start)

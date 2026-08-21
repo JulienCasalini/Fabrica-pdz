@@ -19,22 +19,26 @@ set(CMAKE_CXX_FLAGS "-O3")
 set(CMAKE_CXX_FLAGS_DEBUG "-O0 -g")
 set(CMAKE_CXX_FLAGS_RELEASE "-O3")
 
-#checks if VTK is available
-find_package(VTK QUIET)
-if(VTK_FOUND)
+# VTK is used only by the disabled sdfgen command-line program, not by the
+# makelevelset library linked into RedMax.  Keep it opt-in so a workstation's
+# unrelated VTK installation cannot change the extension's dependency set.
+option(SDFGEN_WITH_VTK "Build sdfgen with optional VTK support" OFF)
+if(SDFGEN_WITH_VTK)
+	find_package(VTK REQUIRED)
 	set(HAVE_VTK 1)
 endif()
 
 #Generates config.h replacing expressions in config.h.in with actual values
 configure_file(
   "${CMAKE_CURRENT_SOURCE_DIR}/config.h.in"
-  "${CMAKE_CURRENT_SOURCE_DIR}/config.h"
+  "${CMAKE_CURRENT_BINARY_DIR}/config.h"
 )
 
 # add_executable(${PROJECT_NAME} main.cpp  makelevelset3.cpp)
 add_library(${PROJECT_NAME} makelevelset3.h makelevelset3.cpp)
+target_include_directories(${PROJECT_NAME} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 
-if(VTK_FOUND)
+if(SDFGEN_WITH_VTK)
 	include_directories(${VTK_INCLUDE_DIRS})
 	target_link_libraries(${PROJECT_NAME} ${VTK_LIBRARIES})
 endif()

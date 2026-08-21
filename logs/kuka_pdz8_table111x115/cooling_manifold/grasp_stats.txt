@@ -1,0 +1,52 @@
+--- grasp stats ---
+part 0: 5 move + 1 hold
+part 1: 9 move + 5 hold
+part 2: 67 move + 16 hold
+part 3: 5 move + 52 hold
+part 4: 1 move + 6 hold
+part 5: 6 move + 57 hold
+part 6: 51 move + 8 hold
+--- grasp pair stats ---
+part pair 0-0: 0
+part pair 0-1: 3
+part pair 0-2: 25
+part pair 0-3: 22
+part pair 0-4: 0
+part pair 0-5: 23
+part pair 0-6: 0
+part pair 1-1: 0
+part pair 2-0: 0
+part pair 2-1: 80
+part pair 2-2: 0
+part pair 2-3: 2144
+part pair 2-4: 18
+part pair 2-5: 154
+part pair 2-6: 40
+part pair 3-0: 0
+part pair 3-1: 5
+part pair 3-2: 51
+part pair 3-3: 0
+part pair 3-4: 0
+part pair 3-5: 13
+part pair 3-6: 0
+part pair 4-0: 0
+part pair 4-1: 0
+part pair 4-2: 10
+part pair 4-3: 25
+part pair 4-4: 0
+part pair 4-5: 0
+part pair 4-6: 0
+part pair 5-0: 6
+part pair 5-1: 18
+part pair 5-2: 96
+part pair 5-3: 312
+part pair 5-4: 28
+part pair 5-5: 0
+part pair 5-6: 30
+part pair 6-0: 22
+part pair 6-1: 51
+part pair 6-2: 816
+part pair 6-3: 20
+part pair 6-4: 104
+part pair 6-5: 2003
+part pair 6-6: 0

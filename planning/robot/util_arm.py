@@ -35,16 +35,33 @@ def get_ur5e_arm_chain(base_pos, base_euler, reduced_limit=0.0):
     return chain
 
 
+def get_kuka_arm_chain(base_pos, base_euler, reduced_limit=0.0):
+    chain = Chain.from_urdf_file(os.path.join(project_base_dir, 'assets/kuka/kuka.urdf'), base_elements=['lbr_link_0'],
+        origin_translation=np.array(base_pos), origin_orientation=np.array(base_euler), scale_translation=100, reduced_limit=reduced_limit)
+    if os.environ.get('FABRICA_KUKA_NO_JOINT_LIMITS'):
+        # debug/experiment only: pretend every joint is continuous to measure how much
+        # of the planning failure is caused by the iiwa's joint limits vs its geometry
+        for link in chain.links:
+            if link.joint_type != 'fixed':
+                link.bounds = (-2 * np.pi, 2 * np.pi)
+    # high-elbow arch (analogous to panda's rest pose): keeps the forearm well above
+    # the table so regularized IK solutions clear the assembly and the other arm;
+    # pitch angles sum to pi so the flange still points straight down at rest;
+    # A4=-1.6 stays inside the reduced bound +-1.662 when reduced_limit=0.1
+    chain.rest_q = [0., 0.2, 0., -1.6, 0., np.pi - 0.2 - 1.6, 0.]
+    return chain
+
+
 def get_arm_chain(arm_type, motion_type=None, base_pos=None, base_euler=None, reduced_limit=0.0):
 
     # get base position and orientation
     if motion_type is not None:
         if motion_type == 'move':
             if base_pos is None: base_pos = get_move_arm_pos(arm_type)
-            if base_euler is None: base_euler = get_move_arm_euler()
+            if base_euler is None: base_euler = get_move_arm_euler(arm_type)
         elif motion_type == 'hold':
             if base_pos is None: base_pos = get_hold_arm_pos(arm_type)
-            if base_euler is None: base_euler = get_hold_arm_euler()
+            if base_euler is None: base_euler = get_hold_arm_euler(arm_type)
         else:
             raise ValueError('Unknown motion type: {}'.format(motion_type))
     else:
@@ -57,6 +74,8 @@ def get_arm_chain(arm_type, motion_type=None, base_pos=None, base_euler=None, re
         arm_chain = get_panda_arm_chain(base_pos, base_euler, reduced_limit=reduced_limit)
     elif arm_type == 'ur5e':
         arm_chain = get_ur5e_arm_chain(base_pos, base_euler, reduced_limit=reduced_limit)
+    elif arm_type == 'kuka':
+        arm_chain = get_kuka_arm_chain(base_pos, base_euler, reduced_limit=reduced_limit)
     else:
         raise ValueError('Unknown arm type: {}'.format(arm_type))
     arm_chain.arm_type = arm_type

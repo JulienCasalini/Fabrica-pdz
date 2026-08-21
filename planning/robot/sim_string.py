@@ -151,6 +151,42 @@ def get_robotiq_140_gripper_string(pos, quat, fixed):
     return string
 
 
+def get_pdz_gripper_string(gripper_type, pos, quat, fixed):
+    """Build the RedMax visualization model for a PDZ gripper variant.
+
+    PDZ meshes are authored in the flange frame at the fully closed pose.  The
+    two fingers therefore only need their signed prismatic displacement.  The
+    complete variants also carry the separately authored D405 collision box so
+    that the recorded motion depicts the same occupied volume used by planning.
+    """
+    base_type = 'fixed' if fixed else 'free3d-exp'
+    folder = gripper_type.replace('-', '_')
+    d405_link = ''
+    if '-mech' not in gripper_type:
+        d405_link = f'''
+        <link name="pdz_d405">
+            <joint name="pdz_d405" type="fixed" pos="0 0 0" quat="1 0 0 0"/>
+            <body name="pdz_d405" type="mesh" filename="{folder}/collision/d405.obj" pos="0 0 0" quat="1 0 0 0" transform_type="OBJ_TO_JOINT" rgba="0.12 0.12 0.12 1.0"/>
+        </link>'''
+    string = f'''
+<robot>
+    <link name="pdz_base">
+        <joint name="pdz_base" type="{base_type}" pos="{arr_to_str(pos)}" quat="{arr_to_str(quat)}"/>
+        <body name="pdz_base" type="mesh" filename="{folder}/visual/base.obj" pos="0 0 0" quat="1 0 0 0" transform_type="OBJ_TO_JOINT" rgba="0.28 0.28 0.30 1.0"/>
+        <link name="pdz_left_finger">
+            <joint name="pdz_left_finger" type="prismatic" axis="-1 0 0" pos="0 0 0" quat="1 0 0 0" lim="0.0 3.2"/>
+            <body name="pdz_left_finger" type="mesh" filename="{folder}/visual/finger_left.obj" pos="0 0 0" quat="1 0 0 0" transform_type="OBJ_TO_JOINT" rgba="0.12 0.12 0.12 1.0"/>
+        </link>
+        <link name="pdz_right_finger">
+            <joint name="pdz_right_finger" type="prismatic" axis="1 0 0" pos="0 0 0" quat="1 0 0 0" lim="0.0 3.2"/>
+            <body name="pdz_right_finger" type="mesh" filename="{folder}/visual/finger_right.obj" pos="0 0 0" quat="1 0 0 0" transform_type="OBJ_TO_JOINT" rgba="0.12 0.12 0.12 1.0"/>
+        </link>{d405_link}
+    </link>
+</robot>
+'''
+    return string
+
+
 def get_ft_sensor_substring():
     ft_spec = get_ft_sensor_spec()
     string = f'''
@@ -169,6 +205,8 @@ def get_gripper_string(gripper_type, pos, quat, fixed, has_ft_sensor=False, suff
         string = get_robotiq_85_gripper_string(pos, quat, fixed)
     elif gripper_type == 'robotiq-140':
         string = get_robotiq_140_gripper_string(pos, quat, fixed)
+    elif gripper_type.startswith('pdz'):
+        string = get_pdz_gripper_string(gripper_type, pos, quat, fixed)
     else:
         raise ValueError('Unknown gripper type: {}'.format(gripper_type))
     
@@ -374,6 +412,74 @@ def get_ur5e_arm_string(pos, quat):
     return string
 
 
+def get_kuka_arm_string(pos, quat):
+    string = f'''
+<robot>
+    <link name="lbr_link_0">
+        <joint name="lbr_link_0" type="fixed" pos="{arr_to_str(pos)}" quat="{arr_to_str(quat)}"/>
+        <body name= "lbr_link_0" type = "abstract" pos = "0 0 0" quat = "1 0 0 0" mass = "4855.658" inertia = "10000 0 0 10000 0 10000" rgba = "0.8 0.8 0.8 1.0">
+            <visual mesh = "kuka/visual/link0.obj" pos = "0 0 0" quat = "1 0 0 0"/>
+            <collision contacts = "kuka/contacts/link0.txt" pos = "0 0 0" quat = "1 0 0 0"/>
+        </body>
+        <link name="lbr_A1">
+            <joint name = "lbr_A1" type="revolute" pos="0.0 0.0 14.75" quat="1.0 0.0 0.0 0.0" axis="0.0 0.0 1.0" lim="-2.949606435870417 2.949606435870417" damping="0.0"/>
+            <body name= "lbr_link_1" type = "abstract" pos = "0 0 0" quat = "1 0 0 0" mass = "3394.011" inertia = "10000 0 0 10000 0 10000" rgba = "0.9 0.9 0.9 1.0">
+                <visual mesh = "kuka/visual/link1.obj" pos = "0 0 0" quat = "1 0 0 0"/>
+                <collision contacts = "kuka/contacts/link1.txt" pos = "0 0 0" quat = "1 0 0 0"/>
+            </body>
+            <link name="lbr_A2">
+                <joint name = "lbr_A2" type="revolute" pos="0.0 -1.05 19.25" quat="1.0 0.0 0.0 0.0" axis="0.0 1.0 0.0" lim="-2.076941809873252 2.076941809873252" damping="0.0"/>
+                <body name= "lbr_link_2" type = "abstract" pos = "0 0 0" quat = "1 0 0 0" mass = "4031.991" inertia = "10000 0 0 10000 0 10000" rgba = "0.8 0.8 0.8 1.0">
+                    <visual mesh = "kuka/visual/link2.obj" pos = "0 0 0" quat = "1 0 0 0"/>
+                    <collision contacts = "kuka/contacts/link2.txt" pos = "0 0 0" quat = "1 0 0 0"/>
+                </body>
+                <link name="lbr_A3">
+                    <joint name = "lbr_A3" type="revolute" pos="0.0 1.05 20.75" quat="1.0 0.0 0.0 0.0" axis="0.0 0.0 1.0" lim="-2.949606435870417 2.949606435870417" damping="0.0"/>
+                    <body name= "lbr_link_3" type = "abstract" pos = "0 0 0" quat = "1 0 0 0" mass = "3394.011" inertia = "10000 0 0 10000 0 10000" rgba = "0.9 0.9 0.9 1.0">
+                        <visual mesh = "kuka/visual/link3.obj" pos = "0 0 0" quat = "1 0 0 0"/>
+                        <collision contacts = "kuka/contacts/link3.txt" pos = "0 0 0" quat = "1 0 0 0"/>
+                    </body>
+                    <link name="lbr_A4">
+                        <joint name = "lbr_A4" type="revolute" pos="0.0 1.05 19.25" quat="1.0 0.0 0.0 0.0" axis="0.0 -1.0 0.0" lim="-2.076941809873252 2.076941809873252" damping="0.0"/>
+                        <body name= "lbr_link_4" type = "abstract" pos = "0 0 0" quat = "1 0 0 0" mass = "4031.989" inertia = "10000 0 0 10000 0 10000" rgba = "0.8 0.8 0.8 1.0">
+                            <visual mesh = "kuka/visual/link4.obj" pos = "0 0 0" quat = "1 0 0 0"/>
+                            <collision contacts = "kuka/contacts/link4.txt" pos = "0 0 0" quat = "1 0 0 0"/>
+                        </body>
+                        <link name="lbr_A5">
+                            <joint name = "lbr_A5" type="revolute" pos="0.0 -1.05 20.75" quat="1.0 0.0 0.0 0.0" axis="0.0 0.0 1.0" lim="-2.949606435870417 2.949606435870417" damping="0.0"/>
+                            <body name= "lbr_link_5" type = "abstract" pos = "0 0 0" quat = "1 0 0 0" mass = "1529.239" inertia = "10000 0 0 10000 0 10000" rgba = "0.9 0.9 0.9 1.0">
+                                <visual mesh = "kuka/visual/link5.obj" pos = "0 0 0" quat = "1 0 0 0"/>
+                                <collision contacts = "kuka/contacts/link5.txt" pos = "0 0 0" quat = "1 0 0 0"/>
+                            </body>
+                            <link name="lbr_A6">
+                                <joint name = "lbr_A6" type="revolute" pos="0.0 -7.07 19.25" quat="1.0 0.0 0.0 0.0" axis="0.0 1.0 0.0" lim="-2.076941809873252 2.076941809873252" damping="0.0"/>
+                                <body name= "lbr_link_6" type = "abstract" pos = "0 0 0" quat = "1 0 0 0" mass = "2403.626" inertia = "10000 0 0 10000 0 10000" rgba = "0.8 0.8 0.8 1.0">
+                                    <visual mesh = "kuka/visual/link6.obj" pos = "0 0 0" quat = "1 0 0 0"/>
+                                    <collision contacts = "kuka/contacts/link6.txt" pos = "0 0 0" quat = "1 0 0 0"/>
+                                </body>
+                                <link name="lbr_A7">
+                                    <joint name = "lbr_A7" type="revolute" pos="0.0 7.07 9.1" quat="1.0 0.0 0.0 0.0" axis="0.0 0.0 1.0" lim="-3.036872898470133 3.036872898470133" damping="0.0"/>
+                                    <body name= "lbr_link_7" type = "abstract" pos = "0 0 0" quat = "1 0 0 0" mass = "259.474" inertia = "10000 0 0 10000 0 10000" rgba = "0.9 0.9 0.9 1.0">
+                                        <visual mesh = "kuka/visual/link7.obj" pos = "0 0 0" quat = "1 0 0 0"/>
+                                        <collision contacts = "kuka/contacts/link7.txt" pos = "0 0 0" quat = "1 0 0 0"/>
+                                    </body>
+                                    <link name="lbr_joint_ee">
+                                        <joint name="lbr_joint_ee" type="fixed" pos="0.0 0.0 3.5" quat="1.0 0.0 0.0 0.0"/>
+                                        <body name="lbr_link_ee" type="sphere" radius="0.01" pos="0 0 0" quat="1 0 0 0" rgba="0.9 0.9 0.9 1.0"/>
+                                    </link>
+                                </link>
+                            </link>
+                        </link>
+                    </link>
+                </link>
+            </link>
+        </link>
+    </link>
+</robot>
+'''
+    return string
+
+
 def get_arm_string(arm_type, pos, quat, suffix=None):
     if arm_type == 'xarm7':
         string = get_xarm7_arm_string(pos, quat)
@@ -381,6 +487,8 @@ def get_arm_string(arm_type, pos, quat, suffix=None):
         string = get_panda_arm_string(pos, quat)
     elif arm_type == 'ur5e':
         string = get_ur5e_arm_string(pos, quat)
+    elif arm_type == 'kuka':
+        string = get_kuka_arm_string(pos, quat)
     else:
         raise ValueError('Unknown arm type: {}'.format(arm_type))
     return add_suffix(string, suffix)
@@ -393,6 +501,8 @@ def get_arm_eef_joint(arm_type):
         return 'panda_joint8'
     elif arm_type == 'ur5e':
         return 'ee_fixed_joint'
+    elif arm_type == 'kuka':
+        return 'lbr_joint_ee'
     else:
         raise NotImplementedError
 
@@ -404,5 +514,7 @@ def get_arm_joints(arm_type):
         return ['panda_joint1', 'panda_joint2', 'panda_joint3', 'panda_joint4', 'panda_joint5', 'panda_joint6', 'panda_joint7']
     elif arm_type == 'ur5e':
         return ['shoulder_pan_joint', 'shoulder_lift_joint', 'elbow_joint', 'wrist_1_joint', 'wrist_2_joint', 'wrist_3_joint']
+    elif arm_type == 'kuka':
+        return ['lbr_A1', 'lbr_A2', 'lbr_A3', 'lbr_A4', 'lbr_A5', 'lbr_A6', 'lbr_A7']
     else:
         raise NotImplementedError
