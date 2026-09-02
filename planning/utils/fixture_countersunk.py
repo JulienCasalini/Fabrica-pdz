@@ -89,6 +89,18 @@ def generate_countersunk_pad(countersunk_diameter=COUNTERSUNK_DIAMETER, hole_dia
     return trimesh.boolean.difference([pad_board, hole])
 
 
+def generate_through_hole(diameter, z_lo=-0.5, z_hi=1.0, segments=48):
+    '''
+    Plain cylindrical through-bore, axis +Z, spanning [z_lo, z_hi] (cm). No
+    countersink: used for the KUKA/PDZ fixture's 8 mm mounting-screw grid, drilled
+    straight through the solid bottom slab.
+    '''
+    height = z_hi - z_lo
+    return trimesh.creation.cylinder(
+        radius=diameter / 2.0, height=height, sections=segments,
+        transform=trimesh.transformations.translation_matrix([0, 0, 0.5 * (z_lo + z_hi)]))
+
+
 if __name__ == '__main__':
     mesh = generate_countersunk_pad()
     mesh.show()

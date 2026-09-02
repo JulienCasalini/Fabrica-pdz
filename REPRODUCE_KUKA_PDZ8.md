@@ -30,6 +30,11 @@ git clone --recurse-submodules --branch dual-arm-kuka \
   https://github.com/JulienCasalini/Fabrica-pdz.git
 cd Fabrica-pdz
 ```
+Then chekout to the kuka branch of the project to update your files 
+
+```bash
+git checkout -B dual-arm-kuka origin/dual-arm-kuka
+```
 
 If the repository was cloned without submodules:
 
@@ -147,6 +152,66 @@ the cooling manifold for the accepted motion-planning attempts.  Retargeting,
 fixture generation, failed RRT seeds, compilation, and lower core counts add to
 the wall-clock time.  Budget roughly 30-60 minutes for both on a typical
 workstation, but RRT runtime is not deterministic across CPUs.
+
+## 6. Plumber's block ArUco pickup fixture (`--markers aruco`)
+
+The Plumber's block pickup fixture can be regenerated with a flush multi-material
+ArUco board, plain 8 mm mounting holes on a 5 cm grid, and a wider/deeper gripper
+pass-through channel.  This is opt-in and Plumber's-block only:
+`planning/run_fixture_gen.py` defaults to `--markers none`, so
+`run_kuka_pdz8_targets.sh` and the cooling manifold are byte-for-byte unchanged.
+
+Regenerate only the fixture and the motion plan (the assembly sequence and grasps
+are reused from the shipped reference; fixture geometry never changes them):
+
+```bash
+REF=logs/kuka_pdz8_table111x115/plumbers_block
+OUT=logs/kuka_pdz8_pb_aruco/plumbers_block
+
+python planning/prepare_kuka_pdz8_reproduction.py --reference-dir "$REF" --output-dir "$OUT"
+cp "$REF"/grasps.pkl "$REF"/tree_opt.pkl "$OUT"/
+
+python planning/run_fixture_gen.py \
+  --assembly-dir assets/fabrica/plumbers_block --log-dir "$OUT" \
+  --optimized --markers aruco
+
+python planning/run_motion_plan_reliable.py \
+  --assembly-dir assets/fabrica/plumbers_block --log-dir "$OUT" \
+  --optimized --seeds 0,1,2,3,4
+
+python - <<'PY'
+from planning.validate_assembly_motion import validate
+print(validate('assets/fabrica/plumbers_block', 'logs/kuka_pdz8_pb_aruco/plumbers_block'))
+PY
+```
+
+What `--markers aruco` produces, all under `"$OUT"/fixture/`:
+
+- `fixture.obj` - watertight single-material reference solid, footprint **25 x 20 x
+  4.5 cm** (the raw carved board is ~20 x 20; the `-X`/`+X` slab rim is widened to
+  25 cm, slab layer only, so the mould pockets, the Z height and `pickup.json` are
+  untouched).  `pickup.json` is bit-for-bit the shipped layout.
+- `markers.json` - the perception input.  6 ArUco markers, `DICT_4X4_50`, ids
+  `0-5` (three on each `-X`/`+X` edge), coplanar on the slab top.  Per marker:
+  `size_cm`, `center_cm`, four `corners_cm` (OpenCV TL,TR,BR,BL order, in the same
+  cm frame as `fixture.obj` vertices) and `T_fixture_marker_m` - a 4x4 pose of the
+  marker in the fixture frame, **in metres**, marker-local axes parallel to the
+  fixture frame with `+Z` up out of the slab (identity rotation).  Marker side is
+  ~23.6 mm (rim-limited); `status: ok`.
+- `fixture_body.stl` + `fixture_markers.stl` (millimetres, `x10`) and
+  `fixture.3mf` - the multi-material print pair: light body + dark recessed
+  (2.5 mm) ArUco modules.  `vol(body) + vol(markers) == vol(fixture.obj) x 1000`.
+  The body STL carries a few open edges on the recess rims (PrusaSlicer
+  auto-repairs on import); `fixture.obj` itself is watertight.
+- **8 mm mounting holes**: plain through-bores on a 5 cm grid drilled straight
+  into the solid slab - the four outer grid points (the clamp corners) are always
+  drilled, plus any interior point that clears the pockets and the ArUco tiles.
+  No countersink.  The envelope is unchanged by the holes.
+
+Downstream perception builds a `cv2.aruco.Board` from `markers.json` and recovers
+the fixture pose; apply the native->graspplanning / native->gazebo transforms
+from `kuka_plumbers_block_fixture_pose_handoff.md` as needed.  Regenerating the
+fixture makes any existing `motion.pkl` / `traj.npy` in that log dir stale.
 
 ## Fixed geometry and success-critical parameters
 

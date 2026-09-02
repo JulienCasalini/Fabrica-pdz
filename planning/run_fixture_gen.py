@@ -21,7 +21,8 @@ from planning.robot.workcell import get_assembly_center, get_board_dx, get_fixtu
 from planning.run_seq_plan import SequencePlanner
 from planning.run_seq_opt import SequenceOptimizer
 from planning.config import OPEN_RATIO_REST, RETRACT_OPEN_RATIO
-from planning.utils.fixture_countersunk import generate_countersunk_pad
+from planning.utils.fixture_countersunk import generate_countersunk_pad, generate_through_hole
+from planning.utils.fixture_markers import add_aruco_markers_to_fixture, _section_polygon
 
 
 # fixture board parameters
@@ -30,14 +31,31 @@ BOTTOM_THICKNESS = 0.5 # bottom thickness of the fixture without mold
 EDGE_THICKNESS = 3.0 # thickness of the fixture edge
 MIN_MOLD_DEPTH = 1.0 # minimum depth of the mold
 MOLD_EDGE_OFFSET_PART = [0.05, 0.05, 0.0] # offset from part edge to mold edge
-MOLD_EDGE_OFFSET_GRIPPER = [0.8, 0.8, 0.4] # offset from gripper edge to mold edge
+MOLD_EDGE_OFFSET_GRIPPER = [0.8, 0.8, 0.4] # offset from gripper edge to mold edge (legacy)
+# --markers aruco only: wider XY wall gap + an aggressively deeper vertical channel for the
+# descending PDZ gripper to pass through at pickup. Swapped in for MOLD_EDGE_OFFSET_GRIPPER
+# in run_fixture_gen so the legacy path (run_kuka_pdz8_targets.sh) is byte-for-byte unchanged.
+MOLD_EDGE_OFFSET_GRIPPER_ARUCO = [1.2, 1.2, 2.5]
 PART_BOUNDARY_OFFSET = 0.2 # offset from part boundary to part edge
-PART_GAP = 2.0 # gap between parts (adjusted per gripper in run_fixture_gen)
+PART_GAP = 2.0 # gap between parts (adjusted per gripper in run_fixture_gen). Kept at 2.0:
+               # the KUKA/PDZ plumbers_block fixture must stay within FIXTURE_MAX_FOOTPRINT
+               # and a wider gap rounds the packed board past the 25 x 20 cm cap.
 MAX_BIN_SIZE_SINGLE = [8 * DX, 10 * DX] # maximum size of bin for rect pack (one print)
 MAX_BIN_SIZE_DOUBLE = [8 * DX, 20 * DX] # maximum size of bin for rect pack (two prints)
 MAX_BIN_SIZE_BLOCKING = [12 * DX, 20 * DX] # maximum size of bin for rect pack (blocking collision check)
 DELTA_BIN_SIZE = 1 * DX # delta size of bin for rect pack
 DELTA_BUFFER_SIZE = 2.0 # delta size of buffer for part-gripper collision
+
+# hard footprint cap for the KUKA/PDZ fixture (cm). The bare slab perimeter left over
+# under this cap is what the ArUco markers are inlaid into - no rim widening.
+FIXTURE_MAX_FOOTPRINT = np.array([25.0, 20.0])
+# plain 8 mm mounting-screw holes drilled straight through the solid bottom slab
+SCREW_PITCH = 5.0            # hole-to-hole grid spacing, cm
+SCREW_HOLE_DIAMETER = 0.8    # plain through-bore, cm (8 mm)
+HOLE_EDGE_INSET = 1.1        # keep a drilled hole centre this far in from the slab edge, cm
+HOLE_ISLAND_CLR = 1.0        # ... and this far from a carved pocket, cm
+HOLE_MARKER_CLR = 0.7        # ... and this far from an ArUco marker tile, cm
+MARKERS_MIN = 3              # regeneration fails if fewer ArUco markers than this are placed
 
 
 def generate_individual_pose_info(part_cfg_final, sequence, grasps_sequence):
@@ -372,7 +390,107 @@ def add_countersunk_pads_to_fixture(fixture_mesh, min_fixture_y):
     return fixture_mesh
 
 
-def run_fixture_gen(assembly_dir, log_dir, optimized, seed, render=False):
+def _slab_hole_lattice(bounds):
+    """The SCREW_PITCH lattice of candidate hole centres, centred in the slab footprint and
+    symmetric, with a half-pitch margin to the edges. Returns (xs, ys)."""
+    (x_lo, y_lo), (x_hi, y_hi) = bounds[0][:2], bounds[1][:2]
+
+    def ticks(lo, hi):
+        n = int((hi - lo - SCREW_PITCH) // SCREW_PITCH) + 1
+        start = 0.5 * (lo + hi) - 0.5 * (n - 1) * SCREW_PITCH
+        return [start + k * SCREW_PITCH for k in range(max(n, 1))]
+
+    return ticks(x_lo, x_hi), ticks(y_lo, y_hi)
+
+
+def slab_hole_corners(fixture_mesh):
+    """The four outer lattice points - the reliable clamp positions. Passed to the ArUco step
+    as keep-outs before the marker rows are placed, and always drilled afterwards."""
+    xs, ys = _slab_hole_lattice(fixture_mesh.bounds)
+    return [(xs[0], ys[0]), (xs[-1], ys[0]), (xs[0], ys[-1]), (xs[-1], ys[-1])]
+
+
+def plan_slab_screw_holes(fixture_mesh, markers_meta, slab_top_z):
+    """SCREW_PITCH-grid hole centres in the solid bottom slab, kept HOLE_EDGE_INSET from the
+    slab edge, HOLE_ISLAND_CLR from any carved pocket and HOLE_MARKER_CLR from any ArUco tile.
+    The four outer points (corners) are forced in; the rest are opportunistic."""
+    from shapely.geometry import box as _box, Point
+    from shapely.ops import unary_union
+
+    slab = _section_polygon(fixture_mesh, slab_top_z - 0.10)
+    island = _section_polygon(fixture_mesh, slab_top_z + 0.15)
+    if slab is None:
+        return []
+    free = slab.buffer(-HOLE_EDGE_INSET)
+    if island is not None:
+        free = free.difference(island.buffer(HOLE_ISLAND_CLR))
+    tiles = [_box(min(c[0] for c in mk['corners_cm']), min(c[1] for c in mk['corners_cm']),
+                  max(c[0] for c in mk['corners_cm']), max(c[1] for c in mk['corners_cm']))
+             for mk in (markers_meta or {}).get('markers', [])]
+    if tiles:
+        free = free.difference(unary_union(tiles).buffer(HOLE_MARKER_CLR))
+
+    xs, ys = _slab_hole_lattice(fixture_mesh.bounds)
+    corners = {(xs[0], ys[0]), (xs[-1], ys[0]), (xs[0], ys[-1]), (xs[-1], ys[-1])}
+    r = SCREW_HOLE_DIAMETER / 2.0
+    keep = []
+    for x in xs:
+        for y in ys:
+            if (x, y) in corners or free.contains(Point(x, y).buffer(r)):
+                keep.append((x, y))
+    return keep
+
+
+def drill_slab_screw_holes(fixture_mesh, body_mesh, centers, verbose=True):
+    """Drill plain SCREW_HOLE_DIAMETER through-bores at ``centers`` into both meshes (identical
+    -> the body + markers volume split is preserved). Envelope unchanged."""
+    if not centers:
+        if verbose:
+            print('[slab_screws] no grid point cleared the pockets / markers')
+        return fixture_mesh, body_mesh
+    holes = []
+    for x, y in centers:
+        h = generate_through_hole(SCREW_HOLE_DIAMETER)
+        h.apply_translation([x, y, 0.0])
+        holes.append(h)
+
+    def _drill(mesh):
+        for h in holes:
+            mesh = trimesh.boolean.difference([mesh, h], engine='manifold', check_volume=False)
+        return mesh
+
+    fixture_out = _drill(fixture_mesh)
+    body_out = fixture_out if body_mesh is fixture_mesh else _drill(body_mesh)
+    if verbose:
+        print(f'[slab_screws] {len(centers)} plain {SCREW_HOLE_DIAMETER * 10:.0f} mm holes @ '
+              f'{SCREW_PITCH:g} cm grid: {[(round(x, 1), round(y, 1)) for x, y in centers]}')
+    return fixture_out, body_out
+
+
+def widen_fixture_rim_for_markers(fixture_mesh, target_x, slab_top_z, verbose=True):
+    """Union a plain slab-thick band onto the -X / +X edges so the ArUco perimeter strips
+    have room, growing the total width up to (never past) ``target_x``. Slab layer only
+    (z <= slab_top_z) -> the mold islands, the fixture Z height, the pickup poses and the
+    plan are all untouched. Returns the fixture unchanged if it is already >= target_x."""
+    b = fixture_mesh.bounds
+    cur_x = b[1][0] - b[0][0]
+    extend = max(0.0, (target_x - cur_x) / 2.0)
+    if extend < 1e-3:
+        return fixture_mesh
+    bands = [
+        trimesh.creation.box(bounds=[[b[0][0] - extend, b[0][1], 0.0],
+                                     [b[0][0] + 1e-3, b[1][1], slab_top_z]]),
+        trimesh.creation.box(bounds=[[b[1][0] - 1e-3, b[0][1], 0.0],
+                                     [b[1][0] + extend, b[1][1], slab_top_z]]),
+    ]
+    out = trimesh.boolean.union([fixture_mesh] + bands, engine='manifold', check_volume=False)
+    if verbose:
+        print(f'[fixture_rim] widened {cur_x:.1f} -> {out.extents[0]:.1f} cm '
+              f'(+{extend:.2f} cm per -X/+X edge) for the ArUco strips')
+    return out
+
+
+def run_fixture_gen(assembly_dir, log_dir, optimized, seed, render=False, markers='none'):
     import pyglet
     pyglet.options["headless"] = not render
 
@@ -396,6 +514,11 @@ def run_fixture_gen(assembly_dir, log_dir, optimized, seed, render=False):
     global PART_GAP
     if grasps['gripper'] == 'robotiq-140':
         PART_GAP = 4.0
+
+    # the ArUco pickup fixture gets a wider / deeper gripper pass-through channel
+    global MOLD_EDGE_OFFSET_GRIPPER
+    if markers == 'aruco':
+        MOLD_EDGE_OFFSET_GRIPPER = MOLD_EDGE_OFFSET_GRIPPER_ARUCO
 
     tree_path = os.path.join(log_dir, 'tree_opt.pkl') if optimized else os.path.join(log_dir, 'tree.pkl')
     if not os.path.exists(tree_path):
@@ -460,8 +583,52 @@ def run_fixture_gen(assembly_dir, log_dir, optimized, seed, render=False):
     for part_id, part_mesh in part_meshes_pickup.items():
         part_mesh.apply_translation(part_translation)
 
-    # add countersunk pads to fixture
-    fixture_mesh = add_countersunk_pads_to_fixture(fixture_mesh, min_fixture_y)
+    body_mesh, markers_mesh, markers_meta = fixture_mesh, None, None
+    if markers == 'none':
+        # legacy path (used by run_kuka_pdz8_targets.sh for both assemblies): 4 countersunk
+        # corner pads, no ArUco board, no footprint cap. Unchanged from before this feature.
+        fixture_mesh = add_countersunk_pads_to_fixture(fixture_mesh, min_fixture_y)
+    else:
+        # --- markers == 'aruco': plumbers_block ArUco pickup fixture ---
+        # the carved board packs tight (~20 x 20 cm); widen the slab rim in X up to the
+        # 25 x 20 cm cap so the ArUco markers have a bare perimeter strip. Slab layer only
+        # (z <= BOTTOM_THICKNESS) -> pockets / Z height / pickup poses / plan untouched.
+        fixture_mesh = widen_fixture_rim_for_markers(
+            fixture_mesh, FIXTURE_MAX_FOOTPRINT[0], BOTTOM_THICKNESS)
+        if np.any(fixture_mesh.extents[:2] > FIXTURE_MAX_FOOTPRINT + 0.05):
+            raise ValueError(
+                f'fixture footprint {np.round(fixture_mesh.extents[:2], 2).tolist()} cm exceeds '
+                f'the {FIXTURE_MAX_FOOTPRINT.tolist()} cm cap; reduce PART_GAP or the gripper offsets'
+            )
+
+        # flush multi-material ArUco board inlaid into the leftover slab perimeter. markers.json
+        # carries each marker's relative pose (cm corners + a 4x4 T in metres) for fixture-pose
+        # detection. The plan / pickup poses / fixture envelope are all left untouched.
+        pickup_before = json.dumps(pose_pickup, sort_keys=True)
+        bounds_before = fixture_mesh.bounds.copy()
+        screw_corner_keepouts = slab_hole_corners(fixture_mesh)
+        fixture_mesh, body_mesh, markers_mesh, markers_meta = add_aruco_markers_to_fixture(
+            fixture_mesh, min_fixture_y, BOTTOM_THICKNESS,
+            screw_keepout_centers=screw_corner_keepouts)
+        assert json.dumps(pose_pickup, sort_keys=True) == pickup_before, 'markers mutated pickup poses'
+        assert np.allclose(fixture_mesh.bounds, bounds_before, atol=1e-3), 'markers moved the fixture bbox'
+        n_markers = len(markers_meta.get('markers', []))
+        if markers_meta.get('status') in ('no_fit', 'no_section') or n_markers < MARKERS_MIN:
+            raise ValueError(
+                f'ArUco placement produced {n_markers} marker(s) (status '
+                f'{markers_meta.get("status")}); need >= {MARKERS_MIN}. The leftover slab '
+                f'perimeter is too small - relax the footprint cap or the part/gripper spacing.'
+            )
+        if markers_meta.get('status') == 'markers_small':
+            print(f'[run_fixture_gen] WARNING: {n_markers} ArUco markers placed but marker side '
+                  f'{markers_meta["marker_size_cm"]:.2f} cm is below the 2.0 cm nominal (tight strip).')
+
+        # plain 8 mm mounting-screw holes on a 5 cm grid, drilled into the solid slab
+        screw_centers = plan_slab_screw_holes(fixture_mesh, markers_meta, BOTTOM_THICKNESS)
+        fixture_mesh, body_mesh = drill_slab_screw_holes(fixture_mesh, body_mesh, screw_centers)
+        assert abs((body_mesh.volume + markers_mesh.volume) - fixture_mesh.volume) < 1e-2, \
+            'slab screw holes broke the body + markers volume split'
+
     fixture_limit = get_fixture_blocking_size(arm_type)
     if np.any(fixture_mesh.extents[:2] > fixture_limit + 1e-6):
         raise ValueError(
@@ -492,7 +659,25 @@ def run_fixture_gen(assembly_dir, log_dir, optimized, seed, render=False):
     fixture_mesh.export(os.path.join(fixture_dir, 'fixture.obj'))
     with open(os.path.join(fixture_dir, 'fixture.png'), 'wb') as fp:
         fp.write(scene.save_image(visible=False))
-    
+
+    # multi-material print + perception artifacts
+    if markers_meta is not None:
+        with open(os.path.join(fixture_dir, 'markers.json'), 'w') as fp:
+            json.dump(markers_meta, fp, indent=2)
+    if markers_mesh is not None:
+        body_mm = body_mesh.copy();  body_mm.apply_scale(10.0)   # cm -> mm for the slicer
+        mk_mm = markers_mesh.copy(); mk_mm.apply_scale(10.0)
+        body_mm.export(os.path.join(fixture_dir, 'fixture_body.stl'))
+        mk_mm.export(os.path.join(fixture_dir, 'fixture_markers.stl'))
+        try:  # single file, two coloured objects; optional (needs a 3mf writer)
+            b, m = body_mm.copy(), mk_mm.copy()
+            b.visual.face_colors = [210, 210, 210, 255]
+            m.visual.face_colors = [15, 15, 15, 255]
+            trimesh.Scene({'fixture_body': b, 'fixture_markers': m}).export(
+                os.path.join(fixture_dir, 'fixture.3mf'))
+        except Exception as e:
+            print(f'[run_fixture_gen] 3mf export skipped: {e}')
+
     stats_path = os.path.join(log_dir, 'stats.json')
     with open(stats_path, 'r') as fp:
         stats = json.load(fp)
@@ -510,6 +695,13 @@ if __name__ == '__main__':
     parser.add_argument('--optimized', default=False, action='store_true')
     parser.add_argument('--seed', type=int, default=0)
     parser.add_argument('--render', default=False, action='store_true')
+    parser.add_argument('--markers', choices=['none', 'aruco'], default='none',
+                        help="'none' (default): legacy single-material fixture with 4 "
+                             "countersunk corner pads (what run_kuka_pdz8_targets.sh uses). "
+                             "'aruco': plumbers_block pickup fixture - widen the rim to 25 x 20 "
+                             "cm, inlay a flush multi-material ArUco board, drill an 8 mm / 5 cm "
+                             "mounting grid, and emit markers.json + the body/markers STL pair.")
     args = parser.parse_args()
 
-    run_fixture_gen(args.assembly_dir, args.log_dir, args.optimized, args.seed, render=args.render)
+    run_fixture_gen(args.assembly_dir, args.log_dir, args.optimized, args.seed,
+                    render=args.render, markers=args.markers)
