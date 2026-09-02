@@ -148,9 +148,40 @@ motion plan      seed 0 failed the move-arm transport path; seed 1 accepted
 Regenerating the fixture makes any existing `motion.pkl` / `commands.pkl` /
 `traj.npy` in that log dir stale — step 1d rebuilds them.
 
-## 6. Safety boundary
+## 6. Watch the re-planned motion
+
+Same viewer as `REPRODUCE_KUKA_PDZ8.md` §4, pointed at the ArUco run's log root
+(`kuka_pdz8_cm_aruco` here). Needs a desktop OpenGL session; planning and
+validation do not.
+
+Record an MP4 (writes `records/opengl/<log-root>/<assembly>.mp4`):
+
+```bash
+# on a native desktop session
+bash rendering/run_rendering_opengl.sh kuka_pdz8_cm_aruco "$ASSEMBLY"
+
+# headless attempt (xvfb; can still fail on some GL drivers)
+bash rendering/run_rendering_opengl.sh kuka_pdz8_cm_aruco "$ASSEMBLY" --headless
+```
+
+Open the interactive viewer paused on the first frame, with variable-speed
+playback:
+
+```bash
+bash rendering/run_rendering_opengl.sh kuka_pdz8_cm_aruco "$ASSEMBLY" --paused
+```
+
+Controls: `Space` plays/pauses; `S` / `F` slow down / speed up playback by 1.25×
+per press (prints `speed = N x`); left-drag orbits, `Shift`+left-drag pans, the
+mouse wheel zooms; `V` prints the camera coordinates. `--paused` cannot be
+combined with `--headless`.
+
+These render outputs land under `records/opengl/kuka_pdz8_cm_aruco/` and are
+gitignored (only `records/opengl/kuka_pdz8_table111x115/**` is checked in) — they
+are reproducible from the command above.
+
+## 7. Safety boundary
 
 Offline collision / kinematic / table-footprint results only. Not authorization
 to execute on the physical cell — see `REPRODUCE_KUKA_PDZ8.md` "Safety boundary".
-</content>
-</invoke>
+
