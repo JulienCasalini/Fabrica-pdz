@@ -161,6 +161,9 @@ pass-through channel.  This is opt-in and Plumber's-block only:
 `planning/run_fixture_gen.py` defaults to `--markers none`, so
 `run_kuka_pdz8_targets.sh` and the cooling manifold are byte-for-byte unchanged.
 
+Full reference (schema, print flow, tunables, fixture-pose recipe):
+`docs/aruco_pickup_fixture.md`.
+
 Regenerate only the fixture and the motion plan (the assembly sequence and grasps
 are reused from the shipped reference; fixture geometry never changes them):
 
@@ -191,13 +194,18 @@ What `--markers aruco` produces, all under `"$OUT"/fixture/`:
   4.5 cm** (the raw carved board is ~20 x 20; the `-X`/`+X` slab rim is widened to
   25 cm, slab layer only, so the mould pockets, the Z height and `pickup.json` are
   untouched).  `pickup.json` is bit-for-bit the shipped layout.
-- `markers.json` - the perception input.  6 ArUco markers, `DICT_4X4_50`, ids
-  `0-5` (three on each `-X`/`+X` edge), coplanar on the slab top.  Per marker:
-  `size_cm`, `center_cm`, four `corners_cm` (OpenCV TL,TR,BR,BL order, in the same
-  cm frame as `fixture.obj` vertices) and `T_fixture_marker_m` - a 4x4 pose of the
-  marker in the fixture frame, **in metres**, marker-local axes parallel to the
-  fixture frame with `+Z` up out of the slab (identity rotation).  Marker side is
-  ~23.6 mm (rim-limited); `status: ok`.
+- `markers.json` - the perception input / robot-side lookup.  6 ArUco markers,
+  `DICT_4X4_50`, ids `0-5` (three on each `-X`/`+X` edge), coplanar on the slab
+  top.  Per marker: `size_cm/size_m`, `center_cm`, `corners_cm` (OpenCV
+  TL,TR,BR,BL order, same cm frame as `fixture.obj` vertices), `obj_points_m`
+  (those corners in metres) and `T_fixture_marker_m` (4x4 pose of the marker in
+  the fixture frame, metres, identity rotation, `+Z` up).  A top-level `opencv`
+  block gives `marker_length_m` + `board_obj_points_m` ready to feed straight
+  into `cv2.aruco.Board` / `estimatePoseBoard` -> `T_camera_fixture` in metres.
+  **Marker side is ~23.55 mm (rim-limited, not the 30 mm nominal);** the robot
+  must read `opencv.marker_length_m` from this file, never hardcode it, and
+  re-read after any regeneration.  `status: ok`.  Full schema + the
+  fixture-pose recipe: `docs/aruco_pickup_fixture.md`.
 - `fixture_body.stl` + `fixture_markers.stl` (millimetres, `x10`) and
   `fixture.3mf` - the multi-material print pair: light body + dark recessed
   (2.5 mm) ArUco modules.  `vol(body) + vol(markers) == vol(fixture.obj) x 1000`.
@@ -208,10 +216,15 @@ What `--markers aruco` produces, all under `"$OUT"/fixture/`:
   drilled, plus any interior point that clears the pockets and the ArUco tiles.
   No countersink.  The envelope is unchanged by the holes.
 
-Downstream perception builds a `cv2.aruco.Board` from `markers.json` and recovers
-the fixture pose; apply the native->graspplanning / native->gazebo transforms
-from `kuka_plumbers_block_fixture_pose_handoff.md` as needed.  Regenerating the
-fixture makes any existing `motion.pkl` / `traj.npy` in that log dir stale.
+Downstream perception builds a `cv2.aruco.Board` from `markers.json`
+(`opencv.board_obj_points_m` + `opencv.marker_length_m`) and recovers the fixture
+pose; apply the native->graspplanning / native->gazebo transforms from
+`kuka_plumbers_block_fixture_pose_handoff.md` as needed.  Regenerating the fixture
+makes any existing `motion.pkl` / `traj.npy` in that log dir stale.
+
+Last regeneration: motion planning accepted on seed 0 (first attempt); fresh
+dense validation `success: True`, `failures: []`, 4 insertion segments / 952
+samples - identical to the shipped reference; marker side 23.55 mm, `status: ok`.
 
 ## Fixed geometry and success-critical parameters
 

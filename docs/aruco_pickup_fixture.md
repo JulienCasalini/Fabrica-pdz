@@ -1,0 +1,217 @@
+# ArUco pickup fixture for `plumbers_block` (KUKA / PDZ)
+
+`planning/run_fixture_gen.py --markers aruco` builds the Plumber's-block pickup
+fixture with a flush multi-material ArUco board, plain 8 mm mounting holes on a
+5 cm grid, and a wider / deeper gripper pass-through channel. It also writes
+`fixture/markers.json` — the relative marker poses a perception node uses to
+recover the fixture pose.
+
+This mode is **opt-in and Plumber's-block only**. `run_fixture_gen.py` defaults
+to `--markers none`, so `planning/run_kuka_pdz8_targets.sh` and the cooling
+manifold produce exactly the pre-existing single-material fixture (4 countersunk
+corner pads, no ArUco, `[0.8, 0.8, 0.4]` gripper mould offset).
+
+---
+
+## 1. What changed vs. the shipped fixture
+
+| | `--markers none` (default, unchanged) | `--markers aruco` |
+|---|---|---|
+| Mounting holes | 4 countersunk corner pads (`add_countersunk_pads_to_fixture`) | **plain 8 mm through-bores on a 5 cm grid** drilled into the solid slab; 4 clamp corners forced + interior points clear of pockets / markers. No countersink. |
+| Gripper mould offset | `MOLD_EDGE_OFFSET_GRIPPER = [0.8, 0.8, 0.4]` cm | `[1.2, 1.2, 2.5]` cm (`MOLD_EDGE_OFFSET_GRIPPER_ARUCO`) — wider XY wall gap, aggressively deeper vertical channel for the descending PDZ gripper |
+| Rim | as carved (~20 × 20 cm) | `-X`/`+X` slab rim widened out to the **25 × 20 cm cap** (`FIXTURE_MAX_FOOTPRINT`), slab layer only |
+| ArUco board | none | 6 markers, `DICT_4X4_50`, flush multi-material inlay + `markers.json` |
+| Extra outputs | — | `markers.json`, `fixture_body.stl`, `fixture_markers.stl`, `fixture.3mf` |
+
+**The assembly plan never depends on any fixture parameter.** Sequence and
+grasps come from `precedence.pkl` / `tree_opt.pkl` / `grasps.pkl`; the widen /
+marker / hole / gripper-offset changes only reshape the board geometry.
+`fixture/pickup.json` is asserted bit-identical to `--markers none` and, for the
+regenerated run below, to the shipped reference.
+
+New / changed code:
+
+- `planning/utils/fixture_markers.py` — **new**. Ported from
+  `Fabrica/planning/utils/fixture_markers.py`, adapted for multi-edge marker
+  packing (`-X`/`+X`/`+Y`), a shared id pool, and the `markers.json` schema in §3.
+- `planning/utils/fixture_countersunk.py` — `generate_through_hole()` added (plain
+  cylindrical bore, no countersink).
+- `planning/run_fixture_gen.py` — `--markers` flag; `widen_fixture_rim_for_markers`,
+  `_slab_hole_lattice` / `slab_hole_corners` / `plan_slab_screw_holes` /
+  `drill_slab_screw_holes`; the `aruco` branch in `run_fixture_gen`.
+- `assets/aruco/dict_4x4_50.json` — the `DICT_4X4_50` bit grid, copied from
+  Fabrica. Fixture generation itself needs no `cv2.aruco`.
+
+---
+
+## 2. Fixture geometry (last generation)
+
+`assets/fabrica/plumbers_block`, `--optimized --markers aruco`, `kuka` / `pdz`.
+
+- `fixture.obj` — watertight single-material reference solid, **25 × 20 × 4.5 cm**,
+  origin at world `(0, 0, 0)`, `+Z` up, `z ∈ [0, 4.5]`, board `y ∈ [-62.7, -42.7]`.
+  Used by motion planning, collision checks and `real_robot/prepare_fixture_printing.py`.
+- Raw carved board ≈ 20 × 20 cm; the `-X`/`+X` slab rim (`z ≤ 0.5 cm`) is unioned
+  out to 25 cm so the ArUco strips have bare slab. Pockets, Z height and
+  `pickup.json` are untouched (asserted).
+- **8 mm holes**: grid `x = -10, -5, 0, 5, 10`; `y = -60.2, -55.2, -50.2, -45.2`
+  (5 cm pitch, centred). Drilled where clear — last run: `(-10, -60.2)`,
+  `(-10, -45.2)`, `(-5, -60.2)`, `(10, -60.2)`, `(10, -45.2)` (4 corners + 1).
+  Plain through-bores, no countersink; envelope unchanged.
+- **6 ArUco markers**, `DICT_4X4_50`, ids `0–5` — 3 on the `-X` edge
+  (`x ≈ -10.83`), 3 on the `+X` edge (`x ≈ 10.83`), `y ≈ -55.8 / -52.7 / -49.6`.
+  Coplanar on the slab top (`z = 0.5 cm`). Recessed `INLAY_DEPTH = 0.25 cm`.
+- **Marker side = 23.55 mm.** Rim-limited down from the 30 mm `MARKER_SIZE_MAX`
+  (`min(MARKER_SIZE_MAX, (strip_w - 2·STRIP_MARGIN - ISLAND_CLEARANCE) /
+  (1 + 2·QUIET_RATIO))`). 23.55 mm > the 20 mm `MARKER_SIZE_MIN` floor →
+  `status: ok`. If detection range is marginal at the camera working distance,
+  this is the number to revisit (needs footprint beyond 25 × 20, or a bolt-on
+  plate).
+
+---
+
+## 3. `fixture/markers.json` — the robot-side lookup
+
+Everything the perception side needs to turn a detected board into the fixture
+pose. `corners` are in the **same cm frame as `fixture.obj` vertices**; the
+OpenCV-ready fields are in **metres**.
+
+```jsonc
+{
+  "dictionary": "DICT_4X4_50",
+  "frame": "fixture_native",          // = fixture.obj vertex frame, cm, +Z up out of the slab
+  "marker_size_cm": 2.355,
+  "marker_size_m":  0.02355,          // OpenCV markerLength (black square incl. its 1-module border)
+  "quiet_zone_cm":  0.3925,           // white border OUTSIDE the marker; not part of markerLength
+  "inlay_depth_cm": 0.25,
+  "plane_z_cm":     0.5,              // marker plane, in the fixture frame
+
+  "opencv": {                         // <-- READ THE MARKER LENGTH FROM HERE. Do not hardcode
+    "dictionary": "DICT_4X4_50",      //     the 30 mm nominal - the printed marker is rim-limited.
+    "marker_length_m": 0.02355,
+    "board_ids": [0, 1, 2, 3, 4, 5],
+    "board_obj_points_m": [ /* 6 x [TL,TR,BR,BL] x [x,y,z], metres, fixture frame */ ],
+    "usage": "ids=np.array(board_ids); objp=np.array(board_obj_points_m,np.float32); board=cv2.aruco.Board(objp, cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50), ids); estimatePoseBoard(...) -> T_camera_fixture (metres). Single marker: use marker_length_m with estimatePoseSingleMarkers."
+  },
+
+  "markers": [
+    {
+      "id": 0,
+      "size_cm": 2.355, "size_m": 0.02355,
+      "center_cm":  [-10.83, -55.84, 0.5],
+      "corners_cm": [[..],[..],[..],[..]],       // OpenCV order TL, TR, BR, BL (cm, fixture frame)
+      "obj_points_m": [[..],[..],[..],[..]],     // same 4 corners in metres - this marker's Board objPoints
+      "T_fixture_marker_m": [[1,0,0,tx],[0,1,0,ty],[0,0,1,tz],[0,0,0,1]]
+    }
+    // ... ids 1..5
+  ],
+  "board_ids": [0,1,2,3,4,5],
+  "status": "ok"                       // ok | markers_small (<20 mm) | no_fit | no_section
+}
+```
+
+### Marker length — the one number not to get wrong
+
+`marker_size_m` / `opencv.marker_length_m` / every `markers[*].size_m` are the
+**same value** (asserted in `fixture_markers.py`) and equal the side of the
+detectable black square — the 6 × 6 module grid **including its 1-module black
+border**, i.e. the outer edge of what `cv2.aruco.detectMarkers` returns. The
+white `quiet_zone` sits outside that and is **not** part of the length.
+
+Because the strip is narrow, the printed side is **23.55 mm, not the 30 mm
+`MARKER_SIZE_MAX`**. Any robot-side pose estimate must take the length from
+`markers.json` (`opencv.marker_length_m`), never a constant. Re-read it after
+every fixture regeneration — the strip width, and therefore the marker size, can
+shift.
+
+### Marker-local frame
+
+`T_fixture_marker_m` is the pose of the marker **in the fixture frame**
+(marker-local → fixture-native), in metres. The markers are coplanar, so the
+rotation is identity: marker-local `+X`→ fixture `+X`, `+Y`→ `+Y`, `+Z` up out of
+the slab. Translation is the marker centre.
+
+### Recovering the fixture pose
+
+Build one `cv2.aruco.Board` from `opencv.board_ids` + `opencv.board_obj_points_m`
+(or per marker from `obj_points_m`) and call `estimatePoseBoard` →
+`T_camera_fixture` directly, in metres, with the fixture origin at world
+`(0,0,0)` of `fixture.obj`. From there apply the native → graspplanning /
+native → gazebo transforms in
+[`kuka_plumbers_block_fixture_pose_handoff.md`](../kuka_plumbers_block_fixture_pose_handoff.md)
+(and the KUKA 2.5 cm base-riser note) as needed. The printed part carries no
+scale metadata; the mm → cm factor is fixed (÷10).
+
+---
+
+## 4. Multi-material print files (`fixture/`)
+
+| File | Role |
+|---|---|
+| `fixture_body.stl` | print body = fixture minus the recessed ArUco modules. **Millimetres** (`×10`). Filament 1 (matte light). Carries a few open edges on the recess rims — PrusaSlicer auto-repairs on import; `fixture.obj` itself is watertight. |
+| `fixture_markers.stl` | the recessed black ArUco module solids (2.5 mm deep). **Millimetres.** Filament 2 (matte black). |
+| `fixture.3mf` | both objects, coloured and aligned, one file. Best-effort. |
+| `fixture.obj` | single-material collision / reference solid — **not** for printing. |
+| `markers.json` | perception input (§3) — stays on the planning / perception side, never goes to the slicer. |
+
+`vol(fixture_body.stl) + vol(fixture_markers.stl) == vol(fixture.obj) × 1000`
+(exact split; the 8 mm holes are drilled into both). Slice per
+`Fabrica/docs/printing_aruco_quickstart.md` §2 (matte filaments, ironing on
+topmost surface, raised black→white purge, wipe tower on, 0.15–0.20 mm layers →
+the 2.5 mm inlay is 12–17 opaque black layers).
+
+---
+
+## 5. Regenerate (fixture + motion plan only, Plumber's block)
+
+The assembly sequence and grasps are reused from the shipped reference; fixture
+geometry never changes them.
+
+```bash
+source ~/miniconda3/etc/profile.d/conda.sh && conda activate fabrica-kuka-pdz8
+
+REF=logs/kuka_pdz8_table111x115/plumbers_block
+OUT=logs/kuka_pdz8_pb_aruco/plumbers_block
+
+python planning/prepare_kuka_pdz8_reproduction.py --reference-dir "$REF" --output-dir "$OUT"
+cp "$REF"/grasps.pkl "$REF"/tree_opt.pkl "$OUT"/
+
+python planning/run_fixture_gen.py \
+  --assembly-dir assets/fabrica/plumbers_block --log-dir "$OUT" \
+  --optimized --markers aruco
+
+python planning/run_motion_plan_reliable.py \
+  --assembly-dir assets/fabrica/plumbers_block --log-dir "$OUT" \
+  --optimized --seeds 0,1,2,3,4
+
+python - <<'PY'
+from planning.validate_assembly_motion import validate
+print(validate('assets/fabrica/plumbers_block', 'logs/kuka_pdz8_pb_aruco/plumbers_block'))
+PY
+```
+
+Last run: motion planning accepted on seed 0, first attempt. Fresh dense
+validation `success: True`, `failures: []`, **4 insertion segments / 952
+samples** — identical to the shipped reference. `pickup.json` bit-identical to
+`logs/kuka_pdz8_table111x115/plumbers_block/fixture/pickup.json`.
+
+Regenerating the fixture makes any existing `motion.pkl` / `commands.pkl` /
+`traj.npy` in that log dir stale — re-run motion planning if the pickup approach
+must match.
+
+---
+
+## 6. Tunables (`planning/run_fixture_gen.py`, `planning/utils/fixture_markers.py`)
+
+| Constant | Value | Meaning |
+|---|---|---|
+| `FIXTURE_MAX_FOOTPRINT` | `[25, 20]` cm | hard cap; regeneration raises if the packed board + rim exceeds it |
+| `MOLD_EDGE_OFFSET_GRIPPER_ARUCO` | `[1.2, 1.2, 2.5]` cm | gripper pass-through channel inflation (`aruco` path only) |
+| `SCREW_PITCH` / `SCREW_HOLE_DIAMETER` | `5.0` / `0.8` cm | mounting-hole grid pitch / plain bore diameter |
+| `HOLE_EDGE_INSET` / `HOLE_ISLAND_CLR` / `HOLE_MARKER_CLR` | `1.1` / `1.0` / `0.7` cm | hole keep-outs from slab edge / pocket / ArUco tile |
+| `MARKERS_MIN` | `3` | regeneration fails below this many placed markers |
+| `MARKER_SIZE_MAX` / `MARKER_SIZE_MIN` | `3.0` / `2.0` cm | preferred side / warn-below (`status: markers_small`) |
+| `MARKER_SIZE_ABS_MIN` | `1.2` cm | a strip narrower than this is unusable |
+| `INLAY_DEPTH` | `0.25` cm | black-module recess depth = filament-2 thickness |
+| `QUIET_RATIO` | `1/6` | white quiet zone each side (1 module) |
+| `STRIP_MARGIN` / `ISLAND_CLEARANCE` / `SCREW_KEEPOUT` | `0.10` / `0.20` / `1.0` cm | marker-tile clearances from slab edge / island / forced corner hole |

@@ -222,13 +222,16 @@ def add_aruco_markers_to_fixture(fixture_mesh, min_fixture_y, slab_top_z,
         prisms.append(_marker_black_solid(bits_by_id[mid], cx, cy, slab_top_z, marker_size, INLAY_DEPTH))
         T = np.eye(4)
         T[:3, 3] = [cx / 100.0, cy / 100.0, slab_top_z / 100.0]  # cm -> m, identity rotation
+        corners_cm = _marker_corners(cx, cy, slab_top_z, marker_size)
         markers_meta.append({
             'id': int(mid),
             'size_cm': round(float(marker_size), 4),
             'size_m': round(float(marker_size) / 100.0, 6),
             'center_cm': [round(float(cx), 4), round(float(cy), 4), round(float(slab_top_z), 4)],
-            'corners_cm': [[round(float(v), 4) for v in c]
-                           for c in _marker_corners(cx, cy, slab_top_z, marker_size)],
+            'corners_cm': [[round(float(v), 4) for v in c] for c in corners_cm],
+            # ready-to-use cv2.aruco.Board objPoints for THIS marker: the 4 corners in
+            # metres, in the fixture frame, OpenCV order (TL, TR, BR, BL). Feed verbatim.
+            'obj_points_m': [[round(float(v) / 100.0, 6) for v in c] for c in corners_cm],
             'T_fixture_marker_m': [[round(float(v), 6) for v in row] for row in T],
         })
 
@@ -247,6 +250,7 @@ def add_aruco_markers_to_fixture(fixture_mesh, min_fixture_y, slab_top_z,
               f'{len(trimesh.repair.broken_faces(body_mesh))} open edges on the ArUco recess '
               f'rims (PrusaSlicer auto-repairs on import); fixture.obj is watertight')
 
+    marker_length_m = round(float(marker_size) / 100.0, 6)
     meta = {
         'dictionary': dict_name,
         'units_corners': 'cm',
@@ -260,15 +264,37 @@ def add_aruco_markers_to_fixture(fixture_mesh, min_fixture_y, slab_top_z,
             'markers are coplanar on the slab top. corners_cm are in OpenCV order '
             '(TL, TR, BR, BL).'),
         'marker_size_cm': round(float(marker_size), 4),
-        'marker_size_m': round(float(marker_size) / 100.0, 6),
+        'marker_size_m': marker_length_m,
         'quiet_zone_cm': round(float(marker_size * QUIET_RATIO), 4),
         'inlay_depth_cm': INLAY_DEPTH,
         'plane_z_cm': round(float(slab_top_z), 4),
+        # --- ready-to-use OpenCV recipe: the robot MUST read marker_length_m from here,
+        #     NOT hardcode the nominal - the printed marker is rim-limited below MARKER_SIZE_MAX.
+        'opencv': {
+            'dictionary': dict_name,
+            'marker_length_m': marker_length_m,
+            'board_ids': [m['id'] for m in markers_meta],
+            'board_obj_points_m': [m['obj_points_m'] for m in markers_meta],
+            'usage': (
+                'ids = np.array(board_ids); objp = np.array(board_obj_points_m, np.float32); '
+                'board = cv2.aruco.Board(objp, cv2.aruco.getPredefinedDictionary('
+                'cv2.aruco.%s), ids); estimatePoseBoard(...) -> T_camera_fixture in metres. '
+                'For a single marker use marker_length_m with estimatePoseSingleMarkers.'
+                % dict_name),
+        },
         'markers': markers_meta,
         'board_ids': [m['id'] for m in markers_meta],
         'status': status,
     }
+    # every place the marker length appears must agree with the actual corner geometry,
+    # so the robot can read marker_length_m from anywhere and be right
+    for m in markers_meta:
+        p = np.asarray(m['obj_points_m'])
+        side = float(np.linalg.norm(p[1] - p[0]))
+        assert abs(side - marker_length_m) < 1e-6 and abs(m['size_m'] - marker_length_m) < 1e-9, \
+            f'marker {m["id"]} length inconsistent: corners {side:.6f} m vs {marker_length_m:.6f} m'
+
     if verbose:
         print(f'[fixture_markers] placed {len(markers_meta)} markers: {meta["board_ids"]} '
-              f'(status {status})')
+              f'(status {status}); marker_length = {marker_length_m * 1000:.2f} mm')
     return fixture_mesh, body_mesh, markers_mesh, meta
