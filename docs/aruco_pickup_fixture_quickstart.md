@@ -145,6 +145,11 @@ motion plan      seed 0 failed the move-arm transport path; seed 1 accepted
                  ([-15,15]×[-62.7,-37.7] cm), still within_table.
 ```
 
+Plan directory: `logs/kuka_pdz8_cm_aruco/cooling_manifold/` — `motion.pkl` +
+`grasps.pkl` + `commands.pkl` + `fixture/`, the set the executor / viewer /
+validator consume. `REPRODUCE_KUKA_PDZ8.md` §7 lists all four plan locations
+(shipped and ArUco, both assemblies).
+
 Regenerating the fixture makes any existing `motion.pkl` / `commands.pkl` /
 `traj.npy` in that log dir stale — step 1d rebuilds them.
 

@@ -293,6 +293,34 @@ shipped reference.  The only footprint change is the fixture itself
 Full detail in `"$OUT"/stats.json` (`motion_plan_attempts`) and
 `"$OUT"/validation.json`.
 
+## 7. Plan file locations
+
+The pipeline produces four assembly plans across two log roots. The executor
+(`real_robot/run.py --fn <motion.pkl>`), the viewer
+(`rendering/run_rendering_opengl.sh <log-root> <assembly>`) and the validator all
+take one of these directories:
+
+| Plan | Directory | In git? |
+|---|---|---|
+| Plumber's block, shipped countersunk fixture | `logs/kuka_pdz8_table111x115/plumbers_block/` | yes (commit `bc5505b`) |
+| Cooling manifold, shipped countersunk fixture | `logs/kuka_pdz8_table111x115/cooling_manifold/` | yes |
+| Plumber's block, ArUco fixture | `logs/kuka_pdz8_pb_aruco/plumbers_block/` | no - local only, §6a |
+| Cooling manifold, ArUco fixture | `logs/kuka_pdz8_cm_aruco/cooling_manifold/` | no - local only, §6b |
+
+Each directory holds the same artifact set. The executor plays **`motion.pkl`**
+(the joint trajectory), with `grasps.pkl` (arm / gripper / ft-sensor metadata),
+`commands.pkl` and `fixture/` read from alongside it.
+
+How each is generated:
+
+- `logs/kuka_pdz8_table111x115/*` are committed; rebuild with
+  `bash planning/run_kuka_pdz8_targets.sh <exp_name>` (§5).
+- `logs/kuka_pdz8_pb_aruco/*` and `logs/kuka_pdz8_cm_aruco/*` are gitignored and
+  produced by the §6a / §6b command blocks.
+- `motion.pkl` and `commands.pkl` are written by `planning/run_motion_plan.py`
+  (~lines 428-431), driven by `planning/run_motion_plan_reliable.py`, which tries
+  seeds 0-4 and keeps the first that passes the dense insertion replay.
+
 ## Fixed geometry and success-critical parameters
 
 - Table surface: 111 cm wide x 115 cm deep.
