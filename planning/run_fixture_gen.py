@@ -46,8 +46,11 @@ MAX_BIN_SIZE_BLOCKING = [12 * DX, 20 * DX] # maximum size of bin for rect pack (
 DELTA_BIN_SIZE = 1 * DX # delta size of bin for rect pack
 DELTA_BUFFER_SIZE = 2.0 # delta size of buffer for part-gripper collision
 
-# hard footprint cap for the KUKA/PDZ fixture (cm). The bare slab perimeter left over
-# under this cap is what the ArUco markers are inlaid into - no rim widening.
+# default hard footprint cap for the KUKA/PDZ ArUco fixture (cm), overridable with
+# --marker-max-footprint. The -X/+X slab rim is widened up to this cap so the ArUco
+# markers have a bare perimeter strip; regeneration raises if the packed board still
+# exceeds it. [25, 20] is the plumbers_block value (keeps that fixture byte-identical);
+# a busier assembly (cooling_manifold) needs the full [30, 30] KUKA envelope.
 FIXTURE_MAX_FOOTPRINT = np.array([25.0, 20.0])
 # plain 8 mm mounting-screw holes drilled straight through the solid bottom slab
 SCREW_PITCH = 5.0            # hole-to-hole grid spacing, cm
@@ -490,7 +493,8 @@ def widen_fixture_rim_for_markers(fixture_mesh, target_x, slab_top_z, verbose=Tr
     return out
 
 
-def run_fixture_gen(assembly_dir, log_dir, optimized, seed, render=False, markers='none'):
+def run_fixture_gen(assembly_dir, log_dir, optimized, seed, render=False, markers='none',
+                    marker_max_footprint=None):
     import pyglet
     pyglet.options["headless"] = not render
 
@@ -519,6 +523,9 @@ def run_fixture_gen(assembly_dir, log_dir, optimized, seed, render=False, marker
     global MOLD_EDGE_OFFSET_GRIPPER
     if markers == 'aruco':
         MOLD_EDGE_OFFSET_GRIPPER = MOLD_EDGE_OFFSET_GRIPPER_ARUCO
+
+    marker_cap = np.asarray(marker_max_footprint if marker_max_footprint is not None
+                            else FIXTURE_MAX_FOOTPRINT, dtype=float)
 
     tree_path = os.path.join(log_dir, 'tree_opt.pkl') if optimized else os.path.join(log_dir, 'tree.pkl')
     if not os.path.exists(tree_path):
@@ -589,16 +596,17 @@ def run_fixture_gen(assembly_dir, log_dir, optimized, seed, render=False, marker
         # corner pads, no ArUco board, no footprint cap. Unchanged from before this feature.
         fixture_mesh = add_countersunk_pads_to_fixture(fixture_mesh, min_fixture_y)
     else:
-        # --- markers == 'aruco': plumbers_block ArUco pickup fixture ---
-        # the carved board packs tight (~20 x 20 cm); widen the slab rim in X up to the
-        # 25 x 20 cm cap so the ArUco markers have a bare perimeter strip. Slab layer only
-        # (z <= BOTTOM_THICKNESS) -> pockets / Z height / pickup poses / plan untouched.
+        # --- markers == 'aruco': ArUco pickup fixture ---
+        # the carved board packs tight; widen the slab rim in X up to marker_cap so the
+        # ArUco markers have a bare perimeter strip. Slab layer only (z <= BOTTOM_THICKNESS)
+        # -> pockets / Z height / pickup poses / plan untouched.
         fixture_mesh = widen_fixture_rim_for_markers(
-            fixture_mesh, FIXTURE_MAX_FOOTPRINT[0], BOTTOM_THICKNESS)
-        if np.any(fixture_mesh.extents[:2] > FIXTURE_MAX_FOOTPRINT + 0.05):
+            fixture_mesh, marker_cap[0], BOTTOM_THICKNESS)
+        if np.any(fixture_mesh.extents[:2] > marker_cap + 0.05):
             raise ValueError(
                 f'fixture footprint {np.round(fixture_mesh.extents[:2], 2).tolist()} cm exceeds '
-                f'the {FIXTURE_MAX_FOOTPRINT.tolist()} cm cap; reduce PART_GAP or the gripper offsets'
+                f'the {marker_cap.tolist()} cm cap; reduce PART_GAP or the gripper offsets, '
+                f'or raise --marker-max-footprint (within the KUKA envelope)'
             )
 
         # flush multi-material ArUco board inlaid into the leftover slab perimeter. markers.json
@@ -698,10 +706,18 @@ if __name__ == '__main__':
     parser.add_argument('--markers', choices=['none', 'aruco'], default='none',
                         help="'none' (default): legacy single-material fixture with 4 "
                              "countersunk corner pads (what run_kuka_pdz8_targets.sh uses). "
-                             "'aruco': plumbers_block pickup fixture - widen the rim to 25 x 20 "
-                             "cm, inlay a flush multi-material ArUco board, drill an 8 mm / 5 cm "
-                             "mounting grid, and emit markers.json + the body/markers STL pair.")
+                             "'aruco': ArUco pickup fixture - widen the rim up to "
+                             "--marker-max-footprint, inlay a flush multi-material ArUco board, "
+                             "drill an 8 mm / 5 cm mounting grid, and emit markers.json + the "
+                             "body/markers STL pair.")
+    parser.add_argument('--marker-max-footprint', type=float, nargs=2, metavar=('W', 'H'),
+                        default=[25.0, 20.0],
+                        help="--markers aruco only: hard cap (cm) for the widened ArUco fixture "
+                             "footprint. Default 25 20 (plumbers_block, keeps it byte-identical). "
+                             "Use 30 30 for a busier assembly such as cooling_manifold - the full "
+                             "KUKA envelope. Never exceed 30 30.")
     args = parser.parse_args()
 
     run_fixture_gen(args.assembly_dir, args.log_dir, args.optimized, args.seed,
-                    render=args.render, markers=args.markers)
+                    render=args.render, markers=args.markers,
+                    marker_max_footprint=args.marker_max_footprint)

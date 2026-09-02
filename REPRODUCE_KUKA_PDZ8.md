@@ -153,16 +153,28 @@ fixture generation, failed RRT seeds, compilation, and lower core counts add to
 the wall-clock time.  Budget roughly 30-60 minutes for both on a typical
 workstation, but RRT runtime is not deterministic across CPUs.
 
-## 6. Plumber's block ArUco pickup fixture (`--markers aruco`)
+## 6. ArUco pickup fixture (`--markers aruco`)
 
-The Plumber's block pickup fixture can be regenerated with a flush multi-material
-ArUco board, plain 8 mm mounting holes on a 5 cm grid, and a wider/deeper gripper
-pass-through channel.  This is opt-in and Plumber's-block only:
-`planning/run_fixture_gen.py` defaults to `--markers none`, so
-`run_kuka_pdz8_targets.sh` and the cooling manifold are byte-for-byte unchanged.
+Either pickup fixture can be regenerated with a flush multi-material ArUco board,
+plain 8 mm mounting holes on a 5 cm grid, and a wider/deeper gripper pass-through
+channel.  This is opt-in: `planning/run_fixture_gen.py` defaults to
+`--markers none`, so `run_kuka_pdz8_targets.sh` and the shipped
+`logs/kuka_pdz8_table111x115` plans are byte-for-byte unchanged.  The ArUco path
+never touches the reviewed sequence / grasps / precedence graph — it only
+reshapes the tooling.
 
-Full reference (schema, print flow, tunables, fixture-pose recipe):
-`docs/aruco_pickup_fixture.md`.
+- **Five-command tutorial for any assembly:** `docs/aruco_pickup_fixture_quickstart.md`
+- **Deep dive** (schema, print flow, every tunable, fixture-pose recipe):
+  `docs/aruco_pickup_fixture.md`
+
+`--marker-max-footprint W H` is the hard cap for the widened board (cm).
+`25 20` (default) is the Plumber's block value and keeps that fixture
+byte-identical; `30 30` (the full modelled KUKA envelope) is needed for the
+cooling manifold.  If the leftover bare perimeter is tight the generator now
+shrinks the marker to fit (down to a 12 mm floor, `status: markers_small`)
+instead of failing.
+
+### 6a. Plumber's block
 
 Regenerate only the fixture and the motion plan (the assembly sequence and grasps
 are reused from the shipped reference; fixture geometry never changes them):
@@ -225,6 +237,61 @@ makes any existing `motion.pkl` / `traj.npy` in that log dir stale.
 Last regeneration: motion planning accepted on seed 0 (first attempt); fresh
 dense validation `success: True`, `failures: []`, 4 insertion segments / 952
 samples - identical to the shipped reference; marker side 23.55 mm, `status: ok`.
+
+### 6b. Cooling manifold
+
+Same flow, with the full KUKA footprint cap.  The 7-part board plus the deep
+gripper reliefs fill the fixture, so the `-X`/`+X` slab rim is widened to the
+30 x 30 cm envelope to expose a bare marker strip:
+
+```bash
+REF=logs/kuka_pdz8_table111x115/cooling_manifold
+OUT=logs/kuka_pdz8_cm_aruco/cooling_manifold
+
+python planning/prepare_kuka_pdz8_reproduction.py --reference-dir "$REF" --output-dir "$OUT"
+cp "$REF"/grasps.pkl "$REF"/tree_opt.pkl "$OUT"/
+
+python planning/run_fixture_gen.py \
+  --assembly-dir assets/fabrica/cooling_manifold --log-dir "$OUT" \
+  --optimized --markers aruco --marker-max-footprint 30 30
+
+python planning/run_motion_plan_reliable.py \
+  --assembly-dir assets/fabrica/cooling_manifold --log-dir "$OUT" \
+  --optimized --seeds 0,1,2,3,4
+
+python - <<'PY'
+from planning.validate_assembly_motion import validate
+print(validate('assets/fabrica/cooling_manifold', 'logs/kuka_pdz8_cm_aruco/cooling_manifold'))
+PY
+```
+
+Outputs, all under `"$OUT"/fixture/`:
+
+- `fixture.obj` - watertight single-material solid, footprint **30 x 25 x 4.5 cm**
+  (raw carved board ~20 cm in X; the `-X`/`+X` slab rim widened to 30 cm, slab
+  layer only).  `pickup.json` matches the shipped cooling manifold layout to
+  1e-14.
+- `markers.json` - `DICT_4X4_50`, ids `0-5`, **6 markers at 30.00 mm**
+  (`status: ok`); three on each `-X`/`+X` edge (`x = -/+ 12.9 cm`), coplanar at
+  `z = 0.5 cm`.  Same schema and `opencv` block as Plumber's block.  **Marker
+  side here is 30.00 mm, vs 23.55 mm for Plumber's block - always read
+  `opencv.marker_length_m` from the file, never hardcode it.**
+- `fixture_body.stl` + `fixture_markers.stl` (mm, `x10`) + `fixture.3mf` - the
+  multi-material print pair; `vol(body) + vol(markers) == vol(fixture.obj) x 1000`
+  (exact to < 0.05 mm3).
+- **8 mm mounting holes**: 11 plain through-bores on the 5 cm grid (4 clamp
+  corners + 7 interior points clear of pockets and ArUco tiles).
+
+Last regeneration: fixture generated in ~1.6 s; ArUco markers 30.00 mm,
+`status: ok`; `pickup.json` identical to the shipped reference to 1e-14; body +
+markers volume split exact.  Motion planning: seed 0 failed the move-arm
+transport path, **seed 1 accepted** (2nd attempt, ~460 s); fresh dense
+validation `success: True`, `failures: []`, **6 insertion segments / 796
+samples**, 51 intended terminal ground-contact samples - identical to the
+shipped reference.  The only footprint change is the fixture itself
+(`[-15, 15] x [-62.7, -37.7]` cm vs `[-12.5, 12.5]`), still `within_table`.
+Full detail in `"$OUT"/stats.json` (`motion_plan_attempts`) and
+`"$OUT"/validation.json`.
 
 ## Fixed geometry and success-critical parameters
 

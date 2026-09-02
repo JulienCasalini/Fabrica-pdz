@@ -3,9 +3,15 @@
 Ported and adapted from ``Fabrica/planning/utils/fixture_markers.py`` for the
 dual-arm KUKA / PDZ fixture generator:
 
-  * the fixture footprint is hard-capped (25 x 20 cm for ``plumbers_block``), so
-    there is **no rim widening** - markers are inlaid only into whatever bare
-    slab perimeter is left over once the part / gripper reliefs are carved;
+  * the caller (``run_fixture_gen.py``) widens the -X/+X slab rim up to a
+    footprint cap (25 x 20 cm for ``plumbers_block``, 30 x 30 for
+    ``cooling_manifold``) before calling in; this routine then inlays markers
+    into whatever bare slab perimeter is left over once the part / gripper
+    reliefs are carved;
+  * the marker side is taken from the island bounding-box gap when that packs a
+    full board (keeps ``plumbers_block`` byte-identical), otherwise it is
+    stepped down to fit the actual clean strip (12 mm floor -> status
+    ``markers_small``; below 3 markers -> ``no_fit``);
   * markers are packed along the -X, +X and +Y slab edges (never the -Y,
     robot-facing edge), as many as fit, drawing ids from one shared pool;
   * ``markers.json`` records, per marker, the corner points in the fixture-native
@@ -37,6 +43,8 @@ MARKER_ID_POOL = list(range(50))   # assigned in order to however many markers f
 MARKER_SIZE_MAX = 3.0              # preferred black-square side (the OpenCV "marker"), cm
 MARKER_SIZE_MIN = 2.0             # below this -> status 'markers_small' (still emitted)
 MARKER_SIZE_ABS_MIN = 1.2        # below this a strip is treated as unusable
+MARKERS_MIN = 3                 # a placement with fewer usable markers than this is 'no_fit'
+MARKER_SIZE_STEP = 0.05        # granularity of the shrink-to-fit sweep, cm
 QUIET_RATIO = 1.0 / 6.0         # white quiet zone each side, as a fraction of marker side (=1 module)
 INLAY_DEPTH = 0.25             # black modules recessed this far below the slab top, cm
 STRIP_MARGIN = 0.10           # min clearance from a marker tile to the slab edge, cm
@@ -176,46 +184,67 @@ def add_aruco_markers_to_fixture(fixture_mesh, min_fixture_y, slab_top_z,
     if usable.is_empty:
         return fixture_mesh, fixture_mesh.copy(), None, _empty_meta(dict_name, 'no_fit')
 
-    # size the marker off the widest bare edge strip (-X, +X or +Y)
+    # size the marker off the widest bare edge strip (-X, +X or +Y) as an upper bound.
+    # This is the island *bounding box* gap - it can be optimistic when relief channels
+    # (the descending-gripper pass-through, deep pockets) cut into the strip between the
+    # bbox edge and the slab rim, which is common for a busier assembly than plumbers_block.
     strip_w = max(ix_lo - sx_lo, sx_hi - ix_hi, sy_hi - iy_hi)
-    marker_size = min(MARKER_SIZE_MAX,
-                      (strip_w - 2 * STRIP_MARGIN - ISLAND_CLEARANCE) / (1.0 + 2 * QUIET_RATIO))
-    if marker_size < MARKER_SIZE_ABS_MIN:
+    size_bbox = min(MARKER_SIZE_MAX,
+                    (strip_w - 2 * STRIP_MARGIN - ISLAND_CLEARANCE) / (1.0 + 2 * QUIET_RATIO))
+
+    def _pack(marker_size):
+        """Every clean tile centre for ``marker_size``, packed along -X / +X / +Y and
+        de-duplicated at the corners."""
+        tile = marker_size * (1.0 + 2 * QUIET_RATIO)
+        half = tile / 2.0
+        cx_left = sx_lo + STRIP_MARGIN + half
+        cx_right = sx_hi - STRIP_MARGIN - half
+        cy_back = sy_hi - STRIP_MARGIN - half
+        raw = []
+        raw += _pack_strip(usable, 'y', cx_left, sy_lo + half, sy_hi - half, tile, False)
+        raw += _pack_strip(usable, 'y', cx_right, sy_lo + half, sy_hi - half, tile, False)
+        raw += _pack_strip(usable, 'x', cy_back, sx_lo + half, sx_hi - half, tile, False)
+        uniq = []
+        for cx, cy in raw:
+            if all(abs(cx - ux) > half or abs(cy - uy) > half for ux, uy in uniq):
+                uniq.append((cx, cy))
+        return uniq
+
+    # 1) try the bbox size first: for a fixture with a genuinely bare rim (plumbers_block)
+    #    this packs a full board and the result is byte-for-byte the previous behaviour.
+    marker_size = uniq = None
+    if size_bbox >= MARKER_SIZE_ABS_MIN:
+        cand_uniq = _pack(size_bbox)
+        if len(cand_uniq) >= MARKERS_MIN:
+            marker_size, uniq = size_bbox, cand_uniq
+
+    # 2) otherwise shrink the marker until a real board (>= MARKERS_MIN) packs into the
+    #    *actual* clean perimeter. Sweep downward from the bbox size (never up).
+    if marker_size is None:
+        sweep_hi = min(MARKER_SIZE_MAX, max(size_bbox, MARKER_SIZE_ABS_MIN))
+        for cand in np.arange(sweep_hi, MARKER_SIZE_ABS_MIN - 1e-9, -MARKER_SIZE_STEP):
+            cand_uniq = _pack(float(cand))
+            if len(cand_uniq) >= MARKERS_MIN:
+                marker_size, uniq = float(cand), cand_uniq
+                break
+
+    if marker_size is None:
         if verbose:
-            print(f'[fixture_markers] widest bare strip {strip_w:.2f} cm -> marker '
-                  f'{marker_size:.2f} cm < {MARKER_SIZE_ABS_MIN} cm floor; no usable strip')
+            print(f'[fixture_markers] no board of >= {MARKERS_MIN} markers fits the bare '
+                  f'perimeter (bbox strip {strip_w:.2f} cm -> {size_bbox:.2f} cm marker); no fit')
         return fixture_mesh, fixture_mesh.copy(), None, _empty_meta(
-            dict_name, 'no_fit', marker_size_cm=round(float(marker_size), 4))
+            dict_name, 'no_fit', marker_size_cm=round(float(max(size_bbox, 0.0)), 4))
 
     tile = marker_size * (1.0 + 2 * QUIET_RATIO)
     status = 'ok' if marker_size >= MARKER_SIZE_MIN else 'markers_small'
     half = tile / 2.0
 
     if verbose:
-        print(f'[fixture_markers] widest strip {strip_w:.2f} cm -> marker {marker_size:.2f} cm, '
-              f'tile {tile:.2f} cm, dict {dict_name}')
-
-    cx_left = sx_lo + STRIP_MARGIN + half
-    cx_right = sx_hi - STRIP_MARGIN - half
-    cy_back = sy_hi - STRIP_MARGIN - half
-
-    raw = []
-    raw += _pack_strip(usable, 'y', cx_left, sy_lo + half, sy_hi - half, tile, verbose)   # -X edge
-    raw += _pack_strip(usable, 'y', cx_right, sy_lo + half, sy_hi - half, tile, verbose)  # +X edge
-    raw += _pack_strip(usable, 'x', cy_back, sx_lo + half, sx_hi - half, tile, verbose)   # +Y edge
-
-    # a corner tile can be proposed by both a vertical strip and the +Y strip - dedupe
-    uniq = []
-    for cx, cy in raw:
-        if all(abs(cx - ux) > half or abs(cy - uy) > half for ux, uy in uniq):
-            uniq.append((cx, cy))
+        note = '' if marker_size == size_bbox else f' (shrunk from {size_bbox:.2f} cm bbox estimate)'
+        print(f'[fixture_markers] bbox strip {strip_w:.2f} cm -> marker {marker_size:.2f} cm{note}, '
+              f'tile {tile:.2f} cm, {len(uniq)} tiles, dict {dict_name}')
 
     placed = list(zip(MARKER_ID_POOL, uniq))
-    if not placed:
-        if verbose:
-            print('[fixture_markers] no marker fit the available strips')
-        return fixture_mesh, fixture_mesh.copy(), None, _empty_meta(
-            dict_name, 'no_fit', marker_size_cm=round(float(marker_size), 4))
 
     prisms, markers_meta = [], []
     for mid, (cx, cy) in placed:

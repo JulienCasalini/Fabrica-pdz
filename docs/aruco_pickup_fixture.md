@@ -1,15 +1,23 @@
-# ArUco pickup fixture for `plumbers_block` (KUKA / PDZ)
+# ArUco pickup fixture (KUKA / PDZ)
 
-`planning/run_fixture_gen.py --markers aruco` builds the Plumber's-block pickup
-fixture with a flush multi-material ArUco board, plain 8 mm mounting holes on a
-5 cm grid, and a wider / deeper gripper pass-through channel. It also writes
+`planning/run_fixture_gen.py --markers aruco` builds a KUKA / PDZ pickup fixture
+with a flush multi-material ArUco board, plain 8 mm mounting holes on a 5 cm
+grid, and a wider / deeper gripper pass-through channel. It also writes
 `fixture/markers.json` — the relative marker poses a perception node uses to
 recover the fixture pose.
 
-This mode is **opt-in and Plumber's-block only**. `run_fixture_gen.py` defaults
-to `--markers none`, so `planning/run_kuka_pdz8_targets.sh` and the cooling
-manifold produce exactly the pre-existing single-material fixture (4 countersunk
+This mode is **opt-in**. `run_fixture_gen.py` defaults to `--markers none`, so
+`planning/run_kuka_pdz8_targets.sh` and the shipped `logs/kuka_pdz8_table111x115`
+plans produce exactly the pre-existing single-material fixture (4 countersunk
 corner pads, no ArUco, `[0.8, 0.8, 0.4]` gripper mould offset).
+
+This page documents the `plumbers_block` fixture in detail. The **five-command
+recipe for any assembly** (and the `cooling_manifold` worked example) is in
+[`aruco_pickup_fixture_quickstart.md`](aruco_pickup_fixture_quickstart.md).
+`--marker-max-footprint W H` sets the widened-board cap: `25 20` (default,
+`plumbers_block`, byte-identical) or `30 30` (full KUKA envelope, needed for
+`cooling_manifold`). When the bare perimeter is tight the generator shrinks the
+marker to fit (12 mm floor, `status: markers_small`) rather than failing.
 
 ---
 
@@ -205,13 +213,13 @@ must match.
 
 | Constant | Value | Meaning |
 |---|---|---|
-| `FIXTURE_MAX_FOOTPRINT` | `[25, 20]` cm | hard cap; regeneration raises if the packed board + rim exceeds it |
+| `--marker-max-footprint` / `FIXTURE_MAX_FOOTPRINT` | `[25, 20]` cm default | hard cap for the widened board; regeneration raises if it is still exceeded. Pass `30 30` for a busier assembly (`cooling_manifold`). Never above `30 30` (the modelled KUKA table limit). |
 | `MOLD_EDGE_OFFSET_GRIPPER_ARUCO` | `[1.2, 1.2, 2.5]` cm | gripper pass-through channel inflation (`aruco` path only) |
 | `SCREW_PITCH` / `SCREW_HOLE_DIAMETER` | `5.0` / `0.8` cm | mounting-hole grid pitch / plain bore diameter |
 | `HOLE_EDGE_INSET` / `HOLE_ISLAND_CLR` / `HOLE_MARKER_CLR` | `1.1` / `1.0` / `0.7` cm | hole keep-outs from slab edge / pocket / ArUco tile |
-| `MARKERS_MIN` | `3` | regeneration fails below this many placed markers |
+| `MARKERS_MIN` | `3` | regeneration fails below this many placed markers (`no_fit`) |
 | `MARKER_SIZE_MAX` / `MARKER_SIZE_MIN` | `3.0` / `2.0` cm | preferred side / warn-below (`status: markers_small`) |
-| `MARKER_SIZE_ABS_MIN` | `1.2` cm | a strip narrower than this is unusable |
+| `MARKER_SIZE_ABS_MIN` / `MARKER_SIZE_STEP` | `1.2` / `0.05` cm | shrink-to-fit floor / sweep granularity. `fixture_markers.py` sizes the marker off the island *bounding box* first (keeps `plumbers_block` identical); if that does not pack `>= MARKERS_MIN` clean tiles it steps the marker down from there to the floor. |
 | `INLAY_DEPTH` | `0.25` cm | black-module recess depth = filament-2 thickness |
 | `QUIET_RATIO` | `1/6` | white quiet zone each side (1 module) |
 | `STRIP_MARGIN` / `ISLAND_CLEARANCE` / `SCREW_KEEPOUT` | `0.10` / `0.20` / `1.0` cm | marker-tile clearances from slab edge / island / forced corner hole |
