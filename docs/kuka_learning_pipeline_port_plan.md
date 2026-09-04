@@ -14,7 +14,10 @@ stack does today — update it at the end),
 
 **Execution:** the ordered, checkable task list is in
 [`kuka_learning_pipeline_port_implementation.md`](kuka_learning_pipeline_port_implementation.md).
-This document is the design rationale; that one is the work order.
+This document is the design rationale; that one is the work order. Phases 1–3 are
+done on branch `kuka-learning-port`; the remaining Phase 4/5 work (and the
+isolated‑conda‑env setup so it runs in `Fabrica-pdz`) is in
+[`kuka_learning_pipeline_port_handoff.md`](kuka_learning_pipeline_port_handoff.md).
 
 ---
 

@@ -543,6 +543,9 @@ checkout on branch `main`).
 - [x] T5.final docs — `rl_training_env_summary.md` "0. Robot" section added.
 
 Remaining: T4.2 (OSC gain tuning for iiwa7), T5.R5/R6 (training runs), and the
-yourdfpy half of T5.R1. All need the runnable IsaacGym checkout
-(`/home/pdzuser/Fabrica`) — merge `kuka-learning-port` there, or fix the missing
-untracked `isaacgymenvs/utils/wandb_utils.py` in this checkout.
+yourdfpy half of T5.R1 — laid out as an ordered plan (H0–H7) in
+[`kuka_learning_pipeline_port_handoff.md`](kuka_learning_pipeline_port_handoff.md).
+Run it from `/home/pdzuser/Fabrica-pdz` in a dedicated conda env
+(`isaacgym-pdz`, `pip install -e Fabrica-pdz/learning`) so `isaacgymenvs` no
+longer resolves to the sibling `/home/pdzuser/Fabrica` checkout — do **not**
+merge this branch there. H0 in the handoff sets that up.
