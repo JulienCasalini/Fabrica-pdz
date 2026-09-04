@@ -49,7 +49,8 @@ def compute_dof_torque(cfg_ctrl,
                        ctrl_target_fingertip_midpoint_pos,
                        ctrl_target_fingertip_midpoint_quat,
                        ctrl_target_fingertip_contact_wrench,
-                       device):
+                       device,
+                       arm_dof_pos=None):
     """Compute KUKA DOF torque to move fingertips towards target pose."""
     # References:
     # 1) https://ethz.ch/content/dam/ethz/special-interest/mavt/robotics-n-intelligent-systems/rsl-dam/documents/RobotDynamics2018/RD_HS2018script.pdf
@@ -131,6 +132,28 @@ def compute_dof_torque(cfg_ctrl,
         # Set tau = J^T * tau, i.e., map tau into joint space as desired
         jacobian_T = torch.transpose(jacobian, dim0=1, dim1=2)
         dof_torque = (jacobian_T @ task_wrench.unsqueeze(-1)).squeeze(-1)
+
+        if cfg_ctrl.get('do_null_space_ctrl', False):
+            # Bias the redundant (7-DOF arm, 6-DOF task) null space toward
+            # default_dof_pos_tensor (kuka_rest_dof_pos) without disturbing the
+            # commanded task-space motion. Ported from factory_control.py's
+            # do_inertial_comp=False branch (FabricaBase's task_space_nullspace
+            # parsing -- inherited from factory_base.py -- always sets
+            # do_inertial_comp=False for this ctrl_type). This branch was
+            # previously missing here, so kp_null/kd_null had no effect and the
+            # arm's null-space joint could drift unconstrained over an
+            # open-loop rollout (H4, docs/kuka_learning_pipeline_port_handoff.md).
+            if arm_dof_pos is None:
+                raise ValueError("do_null_space_ctrl requires arm_dof_pos")
+            jacobian_pseudo_inv = jacobian_T @ torch.inverse(jacobian @ jacobian_T)
+            default_dof_pos_tensor = cfg_ctrl['default_dof_pos_tensor']
+
+            distance_to_default_dof_pos = default_dof_pos_tensor - arm_dof_pos
+            distance_to_default_dof_pos = ((distance_to_default_dof_pos + math.pi) % (2 * math.pi) - math.pi)  # normalize to [-pi, pi]
+            u_null = cfg_ctrl['kd_null'] * -dof_vel + cfg_ctrl['kp_null'] * distance_to_default_dof_pos
+            # ETH notes eq. 2.198 and eq. 2.199
+            torque_null = (torch.eye(7, device=device).unsqueeze(0) - jacobian_pseudo_inv @ jacobian) @ u_null.unsqueeze(-1)
+            dof_torque = dof_torque + torque_null.squeeze(-1)
 
     dof_torque = torch.clamp(dof_torque, min=-100.0, max=100.0)
 

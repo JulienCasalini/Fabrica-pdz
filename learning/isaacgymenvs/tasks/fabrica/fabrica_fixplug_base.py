@@ -248,7 +248,8 @@ class FabricaFixPlugBase(FabricaBase):
             ctrl_target_fingertip_midpoint_pos=self.ctrl_target_fingertip_centered_pos,
             ctrl_target_fingertip_midpoint_quat=self.ctrl_target_fingertip_centered_quat,
             ctrl_target_fingertip_contact_wrench=self.ctrl_target_fingertip_contact_wrench,
-            device=self.device)
+            device=self.device,
+            arm_dof_pos=self.arm_dof_pos)
         self.gym.set_dof_actuation_force_tensor_indexed(self.sim,
                                                         gymtorch.unwrap_tensor(self.dof_torque),
                                                         gymtorch.unwrap_tensor(self.kuka_actor_ids_sim),

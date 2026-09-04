@@ -90,11 +90,30 @@ ctrl:
         task_deriv_gains: [63.2, 63.2, 63.2, 1.41, 1.41, 1.41]
     task_space_nullspace:
         motion_ctrl_axes: [1, 1, 1, 1, 1, 1]
-        task_prop_gains: [1000, 1000, 1000, 50, 50, 50]
-        task_deriv_gains: [63.2, 63.2, 63.2, 1.41, 1.41, 1.41]  # computed as 2 * sqrt(k_p), but reduced by 10x for rotation
+        # H4 (port(ctrl), docs/kuka_learning_pipeline_port_handoff.md): the panda
+        # values (translation kp=1000) were retuned down for iiwa7 -- raising kp
+        # (even to 1500) made open-loop tracking on plumbers_block worse (higher
+        # Keypoint Dist, lower Insertion Success), and combining higher kp with a
+        # higher armature (0.1) to damp it out only recovered the *original*
+        # baseline, never beat it. kp=700 was the best point found on a coarse
+        # sweep (250/500/700/1000/1500/2000/4000):
+        #   kp=1000 (orig): Insertion Success ~0.29, Keypoint Dist ~0.018
+        #   kp=500:                          ~0.38                 ~0.0155
+        #   kp=700 (chosen):                 ~0.39                 ~0.0163
+        #   kp=1500:                         ~0.16                 ~0.042
+        #   kp=4000 + armature=0.1:          ~0.03                 ~0.18
+        task_prop_gains: [700, 700, 700, 50, 50, 50]
+        task_deriv_gains: [52.9, 52.9, 52.9, 1.41, 1.41, 1.41]  # computed as 2 * sqrt(k_p), but reduced by 10x for rotation
         default_dof_pos_tensor: [0.0, 0.2, 0.0, -1.6, 0.0, 1.3415926535897931, 0.0]  # get_kuka_arm_chain().rest_q (matches FabricaBase.yaml kuka_rest_dof_pos)
-        kp_null: 1.0
-        kd_null: 2.0
+        # kp_null/kd_null were previously unused: factory_control_fixplug.py's
+        # compute_dof_torque had no null-space branch at all (H4 added it -- see
+        # that file). The panda values (1.0/2.0) actively hurt open-loop tracking
+        # here (~0.23 Insertion Success at kp=700, worse than kp_null=0); lowered
+        # to a gentle regularizer that is a no-op on this short eval (same as 0)
+        # but still bounds null-space drift over the much longer RL rollouts in
+        # H5/H6.
+        kp_null: 0.05
+        kd_null: 0.3
     operational_space_motion:
         motion_ctrl_axes: [1, 1, 1, 1, 1, 1]
         task_prop_gains: [60, 60, 60, 5, 5, 5]
