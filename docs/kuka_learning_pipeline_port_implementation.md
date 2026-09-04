@@ -522,30 +522,67 @@ checkout on branch `main`).
       assemblies='["plumbers_block"]' headless=True max_iterations=1`: env builds,
       KUKA+PDZ loads, SDFs cook + cache, 128 envs step, no `-1` body index, no
       shape mismatch, no NaN.
-- [~] T4.1 open-loop baseline recorded (`if_eval=True openloop=True
+- [x] T4.1 open-loop baseline recorded (`if_eval=True openloop=True
       residual_action=False test=True`): insertion success ≈ 0.28, keypoint
       dist ≈ 0.018, deviation saturated 1.0 (panda gains — expected poor iiwa
-      tracking). **T4.2 gain tuning: not done** (iterative, needs a human).
-- [~] T5.R1 partial — `pdz_hand` FK in `fabrica_kuka.urdf` matches planning
-      `get_arm_chain('kuka','move')` flange FK to machine precision over 12
-      shipped `plumbers_block` grasps, and `pdz_fingertip_centered` is exactly
-      0.1485 m along the approach axis. Full `yourdfpy` vs
-      `get_gripper_pos_quat_from_arm_q` orientation-convention check still TODO
-      (yourdfpy not installed).
+      tracking).
+- [x] T4.2 gain tuning done (H4) — found `factory_control_fixplug.py` had no
+      null-space control branch at all (present in panda's `factory_control.py`;
+      `kp_null`/`kd_null` silently had zero effect), ported it. Retuned
+      `task_prop_gains`/`task_deriv_gains` for iiwa7 via a coarse sweep (panda's
+      kp=1000 was too stiff; kp=700 chosen) and lowered `kp_null`/`kd_null` off
+      the panda values (which measurably hurt here). Open-loop `plumbers_block`,
+      before → after: insertion success 0.28 → 0.39, keypoint dist 0.018 →
+      0.016. `Deviation` (a latching flag over the whole 127-step rollout,
+      `fabrica_task_assemble.py:264`) stays saturated at 1.0 in both — getting
+      the worst-case instant under its 0.008 m threshold looks like it needs
+      more than OSC gain tuning. See `port(ctrl)` commit for the full sweep.
+- [x] T5.R1 — position/offset half was already green; the orientation half is
+      now checked too (H1). Found `pdz_fingertip_centered_joint`'s rpy was
+      missing a constant -90° yaw relative to planning's
+      `get_gripper_pos_quat_from_arm_q('pdz')` convention (flat 90° error
+      across 12 shipped `plumbers_block` grasps); fixed in `fabrica_kuka.urdf`,
+      residual error now ~1e-6°. Reference script promoted to
+      `planning/tests/check_kuka_urdf_fk_vs_planning.py`.
 - [x] T5.R2 regen determinism — `git diff` clean on re-run (generated files are
       gitignored; re-running `prepare_isaac.sh` reproduces them).
 - [x] T5.R3 = T3.9.
-- [~] T5.R4 open-loop tracking = T4.1 (ran headless; non-headless visual + low
-      `deviation` still TODO — deviation is currently saturated).
-- [ ] T5.R5 short training run (`max_iterations=200 numEnvs=256`)
-- [ ] T5.R6 full specialists (`plumbers_block`, `cooling_manifold`) — needs the
-      `cooling_manifold` KUKA log preprocessed too.
-- [x] T5.final docs — `rl_training_env_summary.md` "0. Robot" section added.
+- [x] T5.R4 open-loop tracking = T4.1/T4.2 (ran headless; the non-headless
+      visual is superseded by H2's headless-camera equivalent — see handoff
+      doc — since a live GUI on this machine risked interrupting a concurrent
+      hardware session). `deviation` stays saturated per T4.2's note above.
+- [x] T5.R5 short training run (`max_iterations=200 numEnvs=256 seed=42`) —
+      200/200 epochs, no crash; reward improved from ≈-2800 to a best of
+      -2505 (epoch ~92); insertion success stayed in 0.22-0.39 throughout
+      (never 0); deviation still saturated (expected, see T4.2).
+- [~] T5.R6 partial — `cooling_manifold` KUKA log found and preprocessed
+      (`logs/kuka_pdz8_table111x115/cooling_manifold`; also had to rerun the
+      pair-YAML/asset-YAML preprocessing steps with the *parent* log dir, not
+      the assembly dir directly, which is what `prepare_isaac.sh` expects but
+      wasn't obvious from its usage message). Fixed a real, separate bug found
+      along the way: `train_assembly_specialist.sh` and 4 sibling
+      train/eval scripts all still passed `task.env.franka_friction`, a key
+      that no longer exists (`kuka_friction` now) — renamed in all 5.
+      `plumbers_block` specialist-script command smoke-tested clean at
+      numEnvs=1. `cooling_manifold` **crashes** IsaacGym's SDF cooking (core
+      dump) on `mesh/fabrica/cooling_manifold/1.obj` (the ~120x120x35mm main
+      body plate, 6418 faces) — the mesh itself is watertight and
+      winding-consistent (checked with trimesh), so this looks like an
+      SDF-resolution/complexity limit, not a mesh defect; root-caused but not
+      fixed. Full-scale (1024 envs x 1500 iters) specialist training for
+      either assembly was not run — out of scope for this pass, given the
+      cooling_manifold blocker and the shared-machine GPU/CPU load from a
+      concurrent hardware session.
+- [x] T5.final docs — `rl_training_env_summary.md` "0. Robot" section updated
+      with the H4 tuned gains and current baseline numbers.
 
-Remaining: T4.2 (OSC gain tuning for iiwa7), T5.R5/R6 (training runs), and the
-yourdfpy half of T5.R1 — laid out as an ordered plan (H0–H7) in
-[`kuka_learning_pipeline_port_handoff.md`](kuka_learning_pipeline_port_handoff.md).
-Run it from `/home/pdzuser/Fabrica-pdz` in a dedicated conda env
-(`isaacgym-pdz`, `pip install -e Fabrica-pdz/learning`) so `isaacgymenvs` no
-longer resolves to the sibling `/home/pdzuser/Fabrica` checkout — do **not**
-merge this branch there. H0 in the handoff sets that up.
+Remaining: fix the `cooling_manifold` SDF-cooking crash on
+`mesh/fabrica/cooling_manifold/1.obj` (mesh simplification, or an SDF
+resolution/spacing override for this asset), then run the full-scale
+specialist trainings (`train_assembly_specialist.sh`, 1024 envs / 1500 iters)
+for both `plumbers_block` and `cooling_manifold`. Everything else in the H0-H7
+plan in [`kuka_learning_pipeline_port_handoff.md`](kuka_learning_pipeline_port_handoff.md)
+is done. Run from `/home/pdzuser/Fabrica-pdz` in the `isaacgym-pdz` conda env
+(`pip install -e Fabrica-pdz/learning`) so `isaacgymenvs` resolves there, not
+the sibling `/home/pdzuser/Fabrica` checkout — do **not** merge this branch
+there.

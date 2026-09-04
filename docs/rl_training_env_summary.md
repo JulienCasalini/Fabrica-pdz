@@ -55,10 +55,21 @@ compatibility path. Ported 2026-09 on branch `kuka-learning-port`; see
 - Base pose from `planning`: `kuka_pos = get_move_arm_pos('kuka') -
   get_assembly_center('kuka') = [0.42, 0.25, 0.025]`, `kuka_euler = [0, 0, -π/2]`,
   `kuka_rest_dof_pos = get_kuka_arm_chain().rest_q`.
-- OSC / impedance gains in `FabricaFixPlugTaskAssemble.yaml` are still the panda
-  values; retuning for iiwa7 inertia is Phase 4 of the port (pending). Panda-gain
-  open-loop baseline on `plumbers_block`: insertion success ≈ 0.28, keypoint
-  dist ≈ 0.018, deviation saturated at 1.0.
+- OSC / impedance gains in `FabricaFixPlugTaskAssemble.yaml` were retuned for
+  iiwa7 in Phase 4 (H4, [`kuka_learning_pipeline_port_handoff.md`](kuka_learning_pipeline_port_handoff.md)):
+  translational `task_prop_gains`/`task_deriv_gains` lowered from the panda
+  values (kp=1000, too stiff for iiwa7 — raising it further only got worse) to
+  kp=700, and `kp_null`/`kd_null` lowered from the panda values (which measurably
+  hurt open-loop tracking here) to a gentle regularizer. That same H4 pass also
+  found and fixed a real gap: `factory_control_fixplug.py` had no null-space
+  control branch at all (present in the panda `factory_control.py`), so
+  `kp_null`/`kd_null` previously had zero effect on the KUKA controller.
+  Open-loop baseline on `plumbers_block`, before → after H4 (4-batch eval avg):
+  insertion success 0.28 → 0.39, keypoint dist 0.018 → 0.016. `Deviation` is a
+  latching flag that trips once tracking error ever exceeds 0.008 m anywhere in
+  the 127-step rollout (`fabrica_task_assemble.py:264`) — it stays saturated at
+  1.0 in both cases; getting the worst-case instant under that bar looks like it
+  needs more than OSC gain tuning (see H4's commit for the full gain sweep).
 
 ---
 
