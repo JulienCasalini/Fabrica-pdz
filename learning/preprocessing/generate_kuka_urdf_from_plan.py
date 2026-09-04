@@ -1,10 +1,16 @@
-from scipy.spatial.transform import Rotation as R
-import numpy as np
-from urdfpy import URDF
-import pickle
 import os
-import yaml
+import sys
+import pickle
 import re
+
+import numpy as np
+import yaml
+from scipy.spatial.transform import Rotation as R
+
+project_base_dir = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
+sys.path.append(project_base_dir)
+
+from planning.robot.util_arm import get_arm_chain
 
 
 def modify_urdf_base(urdf_string, base_position, base_euler):
@@ -74,21 +80,25 @@ def calculate_relative_pose(object_pose, end_effector_pose):
     return relative_xyz, relative_rpy
 
 
-def calculate_fk(robot, joint_angles):
-    # Create a mapping of joint names to their positions
-    joint_positions = {}
-    joint_names = [j.name for j in robot.actuated_joints]
-    for name, angle in zip(joint_names, joint_angles):
-        joint_positions[name] = angle
+def calculate_fk(arm_chain, arm_q):
+    """Forward kinematics of the KUKA flange (pdz_hand-equivalent frame).
 
-    # Compute FK to get the end-effector pose
-    fk_transform = robot.link_fk(cfg=joint_positions)
+    ``arm_chain`` is built with motion_type='move', so it already bakes in the
+    arm base pose (get_move_arm_pos('kuka')); the returned pose is therefore in
+    the planning world frame (origin between the two bases). The chain works in
+    centimetres (scale_translation=100) while the URDF and the Isaac configs are
+    in metres, so the translation is rescaled here.
 
-    # Get the pose of the end-effector (e.g., "panda_hand")
-    end_effector_link = "panda_hand"  # Replace with the desired end-effector link name
-    end_effector_pose = fk_transform[robot.link_map[end_effector_link]]
+    ``arm_q`` is the 7 active joint values (lbr_A1..A7), matching
+    ``arm_chain.active_from_full(...)`` stored by prepare_isaac_plan_info.py.
 
-    return end_effector_pose
+    This reproduces the frame the old link_fk path produced with
+    ``robot.link_fk(...)[link_map['panda_hand']]`` (flange, not fingertip); the
+    injected object origin is computed relative to it.
+    """
+    T = np.array(arm_chain.forward_kinematics_active(np.asarray(arm_q, dtype=float)), dtype=float)
+    T[:3, 3] /= 100.0
+    return T
 
 
 def inject_object_to_urdf(robot_urdf, object_urdf, parent_link_name, relative_xyz, relative_rpy):
@@ -139,45 +149,48 @@ def inject_object_to_urdf(robot_urdf, object_urdf, parent_link_name, relative_xy
 
 def update_finger_joints(urdf_string, finger_position):
     """
-    Update the finger joints in the URDF string to be fixed at a specified position.
+    Weld the two PDZ finger joints fixed at the planned grip width.
+
+    PDZ finger meshes are authored in the flange frame at the fully-closed pose
+    and travel along +-x (pdz_left_finger axis -x, pdz_right_finger axis +x), so
+    the welded fixed <origin> is xyz="-/+{finger_position} 0 0" per finger, i.e.
+    the same displacement the prismatic joint would produce at q=finger_position.
 
     Parameters:
         urdf_string: The original URDF content as a string.
-        finger_position: The position for the gripper fingers.
+        finger_position: The per-finger prismatic displacement, in metres.
 
     Returns:
         updated_urdf: The modified URDF string.
     """
-    # Update panda_finger_joint1
-    def modify_joint1(match):
+    def modify_left(match):
         return (
-            f'<joint name="panda_finger_joint1" type="fixed">\n'
-            f'    <parent link="panda_hand"/>\n'
-            f'    <child link="panda_leftfinger"/>\n'
-            f'    <origin xyz="0.0 {finger_position} 0.0584" rpy="0.0 0.0 0.0"/>\n'
+            f'<joint name="pdz_left_finger" type="fixed">\n'
+            f'    <parent link="pdz_hand"/>\n'
+            f'    <child link="pdz_left_finger"/>\n'
+            f'    <origin xyz="{-finger_position} 0.0 0.0" rpy="0.0 0.0 0.0"/>\n'
             f'</joint>'
         )
 
     urdf_string = re.sub(
-        r'<joint name="panda_finger_joint1" .*?>.*?</joint>',
-        modify_joint1,
+        r'<joint name="pdz_left_finger" .*?>.*?</joint>',
+        modify_left,
         urdf_string,
         flags=re.DOTALL,
     )
 
-    # Update panda_finger_joint2
-    def modify_joint2(match):
+    def modify_right(match):
         return (
-            f'<joint name="panda_finger_joint2" type="fixed">\n'
-            f'    <parent link="panda_hand"/>\n'
-            f'    <child link="panda_rightfinger"/>\n'
-            f'    <origin xyz="0.0 {-finger_position} 0.0584" rpy="0.0 0.0 0.0"/>\n'
+            f'<joint name="pdz_right_finger" type="fixed">\n'
+            f'    <parent link="pdz_hand"/>\n'
+            f'    <child link="pdz_right_finger"/>\n'
+            f'    <origin xyz="{finger_position} 0.0 0.0" rpy="0.0 0.0 0.0"/>\n'
             f'</joint>'
         )
 
     updated_urdf = re.sub(
-        r'<joint name="panda_finger_joint2" .*?>.*?</joint>',
-        modify_joint2,
+        r'<joint name="pdz_right_finger" .*?>.*?</joint>',
+        modify_right,
         urdf_string,
         flags=re.DOTALL,
     )
@@ -226,26 +239,26 @@ def load_assembly_plan_info(plan_info_dirname):
     return plan_infos
 
 
-def generate_franka_urdf_from_plan(plan_info_dir, franka_dir):
-    """Generate URDF files for Franka robot with attached objects based on assembly plan info.
+def generate_kuka_urdf_from_plan(plan_info_dir, kuka_dir):
+    """Generate URDF files for the KUKA robot with attached objects based on assembly plan info.
     """
-    # Load the base URDF file for the Franka robot
-    base_robot_urdf_path = os.path.join(os.path.dirname(__file__), '..', 'assets', 'fabrica', 'urdf', 'fabrica_franka.urdf')
+    # Load the base URDF file for the KUKA robot (as text; FK is done via the repo chain)
+    base_robot_urdf_path = os.path.join(os.path.dirname(__file__), '..', 'assets', 'fabrica', 'urdf', 'fabrica_kuka.urdf')
     with open(base_robot_urdf_path, 'r') as f:
         base_robot_urdf = f.read()
-    with open(base_robot_urdf_path, 'r') as f:
-        robot = URDF.load(f)
 
     base_cfg_path = os.path.join(os.path.dirname(__file__), '..', 'isaacgymenvs', 'cfg', 'task', 'FabricaBase.yaml')
     with open(base_cfg_path, 'r') as f:
         base_cfg = yaml.safe_load(f)
-    franka_pos, franka_euler = base_cfg['env']['franka_pos'], base_cfg['env']['franka_euler']
-    franka_pose = np.eye(4)
-    franka_pose[:3, 3] = franka_pos
-    franka_pose[:3, :3] = R.from_euler('xyz', franka_euler).as_matrix()
     assembly_center = base_cfg['env']['assembly_center']
 
-    updated_urdf_dir = os.path.join(os.path.dirname(__file__), '..', 'assets', 'fabrica', 'urdf', franka_dir)
+    # motion_type='move' bakes get_move_arm_pos('kuka') into the chain, so the FK
+    # is already in the planning world frame -- no separate base transform, and
+    # the FabricaBase.yaml kuka_pos/kuka_euler keys are only used by the runtime
+    # task to place the arm actor.
+    arm_chain = get_arm_chain('kuka', motion_type='move')
+
+    updated_urdf_dir = os.path.join(os.path.dirname(__file__), '..', 'assets', 'fabrica', 'urdf', kuka_dir)
     os.makedirs(updated_urdf_dir, exist_ok=True)
 
     plan_infos = load_assembly_plan_info(plan_info_dir)
@@ -258,7 +271,6 @@ def generate_franka_urdf_from_plan(plan_info_dir, franka_dir):
                 base_object_urdf = f.read()
             updated_object_urdf = base_object_urdf.replace('filename="../', 'filename="')
             origin_tag = '<origin xyz="0 0 0" rpy="-1.5708 0 0"/>'
-            # updated_object_urdf = re.sub(visual_pattern, r"\\1\n    " + origin_tag + "\n    ", updated_object_urdf, flags=re.MULTILINE)
             updated_object_urdf = re.sub(
                 r"(<visual>)",  # Match the opening <visual> tag and any whitespace after it
                 r"<visual>\n\t" + origin_tag,  # Insert the origin tag and preserve indentation
@@ -266,17 +278,17 @@ def generate_franka_urdf_from_plan(plan_info_dir, franka_dir):
             )
 
             arm_q, open_ratio = plan_info[(part_plug, part_socket)]['arm_q'], plan_info[(part_plug, part_socket)]['open_ratio']
-            
-            eef_pose = franka_pose @ calculate_fk(robot, arm_q)
+
+            eef_pose = calculate_fk(arm_chain, arm_q)
             relative_xyz, relative_rpy = calculate_relative_pose((assembly_center, [0, 0, 0, 1]), eef_pose)
 
-            lower_limit, upper_limit = 0.0, 0.04
-            open_ratio = min(open_ratio + 0.1, 1.0)
+            lower_limit, upper_limit = 0.0, 0.032          # PDZ per-finger stroke (PDZ_JAW_TRAVEL), metres
+            open_ratio = min(open_ratio, 1.0)              # drop the panda +0.1 fudge
             finger_position = lower_limit + (upper_limit - lower_limit) * open_ratio
-            
+
             updated_robot_urdf = base_robot_urdf.replace('filename="../', 'filename="../../')
             updated_robot_urdf = update_finger_joints(updated_robot_urdf, finger_position)
-            updated_robot_urdf = inject_object_to_urdf(updated_robot_urdf, updated_object_urdf, "panda_hand", relative_xyz, relative_rpy)
+            updated_robot_urdf = inject_object_to_urdf(updated_robot_urdf, updated_object_urdf, "pdz_hand", relative_xyz, relative_rpy)
             updated_robot_urdf_path = os.path.join(updated_urdf_dir, f'{assembly}_{part_plug}_{part_socket}.urdf')
             with open(updated_robot_urdf_path, 'w') as f:
                 f.write(updated_robot_urdf)
@@ -286,9 +298,8 @@ if __name__ == "__main__":
     from argparse import ArgumentParser
     parser = ArgumentParser()
     parser.add_argument('--plan-info-dir', type=str, default='plan_info')
-    parser.add_argument('--franka-dir', type=str, default='fabrica_franka')
+    parser.add_argument('--kuka-dir', type=str, default='fabrica_kuka')
     args = parser.parse_args()
 
-    generate_franka_urdf_from_plan(args.plan_info_dir, args.franka_dir)
+    generate_kuka_urdf_from_plan(args.plan_info_dir, args.kuka_dir)
     print("URDF generation completed.")
-

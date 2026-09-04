@@ -29,16 +29,18 @@ python learning/preprocessing/prepare_isaac_plan_info_batch.py \
     --log-dir logs/$EXP_NAME \
     --plan-info-dir learning/isaacgymenvs/tasks/fabrica/data/plan_info
 
-echo "=== Step 4/6: Generating Franka URDF from plan ==="
-python learning/preprocessing/generate_franka_urdf_from_plan.py \
-    --plan-info-dir plan_info \
-    --franka-dir fabrica_franka
-
-echo "=== Step 5/6: Generating URDF files ==="
+echo "=== Step 4/6: Generating URDF files ==="
 python learning/preprocessing/generate_urdf.py
 
-echo "=== Step 6/6: Generating YAML file ==="
+echo "=== Step 5/6: Generating YAML file ==="
 python learning/preprocessing/generate_yaml.py
+
+# Must run after step 4: it reads the per-part object URDFs written there
+# (assets/fabrica/urdf/fabrica/<assembly>/<part>.urdf) to weld the plug onto pdz_hand.
+echo "=== Step 6/6: Generating KUKA URDF from plan ==="
+python learning/preprocessing/generate_kuka_urdf_from_plan.py \
+    --plan-info-dir plan_info \
+    --kuka-dir fabrica_kuka
 
 echo "=== All preprocessing steps completed ==="
 

@@ -9,6 +9,7 @@ import pickle
 import numpy as np
 from scipy.spatial.transform import Rotation as R
 
+from learning.preprocessing._nx_compat import compat_pickle_load
 from assets.save import sample_path
 from planning.run_seq_opt import SequenceOptimizer
 from planning.run_seq_plan import SequencePlanner
@@ -45,14 +46,13 @@ def prepare_isaac_plan_info(log_dir, plan_info_path):
     
     os.makedirs(os.path.dirname(plan_info_path), exist_ok=True)
     
-    with open(precedence_path, 'rb') as fp:
-        G_preced = pickle.load(fp)
+    G_preced = compat_pickle_load(precedence_path)
     with open(grasp_path, 'rb') as fp:
         grasps = pickle.load(fp)
     gripper_type, arm_type, has_ft_sensor = grasps['gripper'], grasps['arm'], grasps['ft_sensor']
-    assert gripper_type == 'panda' and arm_type == 'panda' and not has_ft_sensor['move'] and not has_ft_sensor['hold']
-    with open(tree_path, 'rb') as fp:
-        tree = pickle.load(fp)
+    assert arm_type == 'kuka' and gripper_type.startswith('pdz'), (arm_type, gripper_type)
+    assert not has_ft_sensor['move'] and not has_ft_sensor['hold'], has_ft_sensor
+    tree = compat_pickle_load(tree_path)
     assembly_center = get_assembly_center(arm_type)
 
     seq_optimizer = SequenceOptimizer(G_preced, grasps)

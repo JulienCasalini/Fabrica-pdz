@@ -229,4 +229,5 @@ records/opengl/*
 learning/assets/fabrica/mesh/fabrica/
 learning/assets/fabrica/urdf/fabrica/
 learning/assets/fabrica/urdf/fabrica_franka/
+learning/assets/fabrica/urdf/fabrica_kuka/
 learning/assets/fabrica/yaml/fabrica_asset_info/
