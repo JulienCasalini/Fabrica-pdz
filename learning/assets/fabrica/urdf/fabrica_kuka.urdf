@@ -21,6 +21,19 @@
          drives the fingertip_centered_* tensors, the OSC target and the reward
          frame. Keep this value equal to FabricaFixPlugTaskAssemble.yaml's
          env.palm_to_finger_dist.
+       - pdz_fingertip_centered_joint also carries a -90 deg yaw (rpy 0 0
+         -pi/2) on top of pdz_hand's orientation. This does not move the
+         fingertip point (xyz stays "0 0 0.1485", expressed in pdz_hand's own
+         axes); it only re-labels the frame's local X/Y so it matches
+         planning's get_gripper_pos_quat_from_arm_q('pdz') convention
+         (get_pdz_basis_directions(): approach = -Z, opening axis = +X).
+         Without it, pdz_fingertip_centered's axes are off by a constant
+         (arm_q-independent) -90 deg about the approach axis from what
+         planning intends; confirmed via H1 (port docs/
+         kuka_learning_pipeline_port_handoff.md): the offset was measured as
+         exactly Rz(-90 deg) across 12 shipped plumbers_block grasps
+         (max deviation ~1e-15), and applying it drives the residual
+         orientation error to ~1e-6 deg.
 
      Joint order in the file: the 7 arm joints first, then the 2 finger joints
      (DOF layout lbr_A1..A7 | pdz_left_finger pdz_right_finger; slices
@@ -327,7 +340,7 @@
   <joint name="pdz_fingertip_centered_joint" type="fixed">
     <parent link="pdz_hand"/>
     <child link="pdz_fingertip_centered"/>
-    <origin rpy="0 0 0" xyz="0 0 0.1485"/>
+    <origin rpy="0 0 -1.5707963267948966" xyz="0 0 0.1485"/>
   </joint>
 
   <link name="pdz_fingertip_centered">
