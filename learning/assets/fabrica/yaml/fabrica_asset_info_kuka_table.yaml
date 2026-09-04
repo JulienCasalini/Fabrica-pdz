@@ -1,0 +1,11 @@
+kuka_hand_length: 0.035  # lbr_link_7 -> PDZ base (flange), matches fabrica_kuka.urdf pdz_hand_joint
+kuka_finger_length: 0.1485  # PDZ base -> pad midpoint (get_pdz_grasp_base_offset() / 100)
+kuka_fingerpad_length: 0.008  # PDZ pad thickness, 8 mm (get_pdz_pad_thickness('pdz'))
+kuka_gripper_width_max: 0.064  # 2 * PDZ_JAW_TRAVEL (per-finger stroke 3.2 cm); mirrors panda's 2 * 0.04
+
+# Table box (create_box(sim, table_depth, table_width, table_height)). Values from
+# planning/robot/workcell.py: KUKA_TABLE_DEPTH = 1.15 m, KUKA_TABLE_WIDTH = 1.11 m.
+# The RL task is insensitive to exact table size as long as the arm clears it.
+table_depth: 1.15  # workspace depth of table
+table_width: 1.11  # cross-arm width of table
+table_height: 1.04  # height of table (unused here; FabricaBase.yaml env.table_height is authoritative)
