@@ -58,7 +58,7 @@ ctrl:
         task_prop_gains: [1000, 1000, 1000, 50, 50, 50]
         task_deriv_gains: [63.2, 63.2, 63.2, 1.41, 1.41, 1.41]  # computed as 2 * sqrt(k_p), but reduced by 10x for rotation
 #        default_dof_pos_tensor: [0.3413, -0.8011, -0.0670, -1.8299,  0.0266,  1.0185,  1.0927]
-        default_dof_pos_tensor: [0.0, 0.0, 0.0, -1.870, 0.0, 1.8675, 0.785398]
+        default_dof_pos_tensor: [0.0, 0.2, 0.0, -1.6, 0.0, 1.3415926535897931, 0.0]  # get_kuka_arm_chain().rest_q
         kp_null: 1.0
         kd_null: 2.0     # 2.0 * np.sqrt(kp_null)
     operational_space_motion:

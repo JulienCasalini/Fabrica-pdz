@@ -56,8 +56,8 @@ class FactoryABCBase(ABC):
         pass
 
     @abstractmethod
-    def import_franka_assets(self):
-        """Set Franka and table asset options. Import assets."""
+    def import_kuka_assets(self):
+        """Set KUKA and table asset options. Import assets."""
         pass
 
     @abstractmethod
@@ -78,7 +78,7 @@ class FactoryABCBase(ABC):
 
     @abstractmethod
     def generate_ctrl_signals(self):
-        """Get Jacobian. Set Franka DOF position targets or DOF torques."""
+        """Get Jacobian. Set KUKA DOF position targets or DOF torques."""
         pass
 
     @abstractmethod

@@ -25,7 +25,7 @@ env:
     part_socket: null
 
     data_dir: tasks/fabrica/data/
-    palm_to_finger_dist: 0.1034 # distance from end-effector palm to midpoint between fingers
+    palm_to_finger_dist: 0.1485 # PDZ flange -> pad midpoint (get_pdz_grasp_base_offset()/100); equals the pdz_fingertip_centered origin in fabrica_kuka.urdf
 
     if_eval: False
     path_transform: True
@@ -92,9 +92,9 @@ ctrl:
         motion_ctrl_axes: [1, 1, 1, 1, 1, 1]
         task_prop_gains: [1000, 1000, 1000, 50, 50, 50]
         task_deriv_gains: [63.2, 63.2, 63.2, 1.41, 1.41, 1.41]  # computed as 2 * sqrt(k_p), but reduced by 10x for rotation
-        default_dof_pos_tensor: [0.0, 0.0, 0.0, -1.870, 0.0, 1.8675, 0.785398]
+        default_dof_pos_tensor: [0.0, 0.2, 0.0, -1.6, 0.0, 1.3415926535897931, 0.0]  # get_kuka_arm_chain().rest_q (matches FabricaBase.yaml kuka_rest_dof_pos)
         kp_null: 1.0
-        kd_null: 2.0     
+        kd_null: 2.0
     operational_space_motion:
         motion_ctrl_axes: [1, 1, 1, 1, 1, 1]
         task_prop_gains: [60, 60, 60, 5, 5, 5]

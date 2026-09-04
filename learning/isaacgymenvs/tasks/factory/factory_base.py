@@ -76,8 +76,8 @@ class FactoryBase(VecTask, FactoryABCBase):
         self.cfg_base = self.cfg_base['task']  # strip superfluous nesting
 
         asset_info_path = '../../assets/factory/yaml/factory_asset_info_franka_table.yaml'  # relative to Gym's Hydra search path (cfg dir)
-        self.asset_info_franka_table = hydra.compose(config_name=asset_info_path)
-        self.asset_info_franka_table = self.asset_info_franka_table['']['']['']['']['']['']['assets']['factory']['yaml']  # strip superfluous nesting
+        self.asset_info_kuka_table = hydra.compose(config_name=asset_info_path)
+        self.asset_info_kuka_table = self.asset_info_kuka_table['']['']['']['']['']['']['assets']['factory']['yaml']  # strip superfluous nesting
 
 
     def create_sim(self):
@@ -105,36 +105,36 @@ class FactoryBase(VecTask, FactoryABCBase):
 
         self.gym.add_ground(self.sim, plane_params)
 
-    def import_franka_assets(self):
-        """Set Franka and table asset options. Import assets."""
+    def import_kuka_assets(self):
+        """Set KUKA and table asset options. Import assets."""
 
         urdf_root = os.path.join(os.path.dirname(__file__), '..', '..', '..', 'assets', 'factory', 'urdf')
-        franka_file = 'factory_franka.urdf'
+        kuka_file = 'factory_franka.urdf'
 
-        franka_options = gymapi.AssetOptions()
-        franka_options.flip_visual_attachments = True
-        franka_options.fix_base_link = True
-        franka_options.collapse_fixed_joints = False
-        franka_options.thickness = 0.0  # default = 0.02
-        franka_options.density = 1000.0  # default = 1000.0
-        franka_options.armature = 0.01  # default = 0.0
-        franka_options.use_physx_armature = True
+        kuka_options = gymapi.AssetOptions()
+        kuka_options.flip_visual_attachments = True
+        kuka_options.fix_base_link = True
+        kuka_options.collapse_fixed_joints = False
+        kuka_options.thickness = 0.0  # default = 0.02
+        kuka_options.density = 1000.0  # default = 1000.0
+        kuka_options.armature = 0.01  # default = 0.0
+        kuka_options.use_physx_armature = True
         if self.cfg_base.sim.add_damping:
-            franka_options.linear_damping = 1.0  # default = 0.0; increased to improve stability
-            franka_options.max_linear_velocity = 1.0  # default = 1000.0; reduced to prevent CUDA errors
-            franka_options.angular_damping = 5.0  # default = 0.5; increased to improve stability
-            franka_options.max_angular_velocity = 2 * math.pi  # default = 64.0; reduced to prevent CUDA errors
+            kuka_options.linear_damping = 1.0  # default = 0.0; increased to improve stability
+            kuka_options.max_linear_velocity = 1.0  # default = 1000.0; reduced to prevent CUDA errors
+            kuka_options.angular_damping = 5.0  # default = 0.5; increased to improve stability
+            kuka_options.max_angular_velocity = 2 * math.pi  # default = 64.0; reduced to prevent CUDA errors
         else:
-            franka_options.linear_damping = 0.0  # default = 0.0
-            franka_options.max_linear_velocity = 1000.0  # default = 1000.0
-            franka_options.angular_damping = 0.5  # default = 0.5
-            franka_options.max_angular_velocity = 64.0  # default = 64.0
-        franka_options.disable_gravity = True
-        franka_options.enable_gyroscopic_forces = True
-        franka_options.default_dof_drive_mode = gymapi.DOF_MODE_NONE
-        franka_options.use_mesh_materials = True
+            kuka_options.linear_damping = 0.0  # default = 0.0
+            kuka_options.max_linear_velocity = 1000.0  # default = 1000.0
+            kuka_options.angular_damping = 0.5  # default = 0.5
+            kuka_options.max_angular_velocity = 64.0  # default = 64.0
+        kuka_options.disable_gravity = True
+        kuka_options.enable_gyroscopic_forces = True
+        kuka_options.default_dof_drive_mode = gymapi.DOF_MODE_NONE
+        kuka_options.use_mesh_materials = True
         if self.cfg_base.mode.export_scene:
-            franka_options.mesh_normal_mode = gymapi.COMPUTE_PER_FACE
+            kuka_options.mesh_normal_mode = gymapi.COMPUTE_PER_FACE
 
         table_options = gymapi.AssetOptions()
         table_options.flip_visual_attachments = False  # default = False
@@ -154,12 +154,12 @@ class FactoryBase(VecTask, FactoryABCBase):
         if self.cfg_base.mode.export_scene:
             table_options.mesh_normal_mode = gymapi.COMPUTE_PER_FACE
 
-        franka_asset = self.gym.load_asset(self.sim, urdf_root, franka_file, franka_options)
-        table_asset = self.gym.create_box(self.sim, self.asset_info_franka_table.table_depth,
-                                          self.asset_info_franka_table.table_width, self.cfg_base.env.table_height,
+        kuka_asset = self.gym.load_asset(self.sim, urdf_root, kuka_file, kuka_options)
+        table_asset = self.gym.create_box(self.sim, self.asset_info_kuka_table.table_depth,
+                                          self.asset_info_kuka_table.table_width, self.cfg_base.env.table_height,
                                           table_options)
 
-        return franka_asset, table_asset
+        return kuka_asset, table_asset
 
     def acquire_base_tensors(self):
         """Acquire and wrap tensors. Create views."""
@@ -169,8 +169,8 @@ class FactoryBase(VecTask, FactoryABCBase):
         _dof_state = self.gym.acquire_dof_state_tensor(self.sim)  # shape = (num_envs * num_dofs, 2)
         _dof_force = self.gym.acquire_dof_force_tensor(self.sim)  # shape = (num_envs * num_dofs, 1)
         _contact_force = self.gym.acquire_net_contact_force_tensor(self.sim)  # shape = (num_envs * num_bodies, 3)
-        _jacobian = self.gym.acquire_jacobian_tensor(self.sim, 'franka')  # shape = (num envs, num_bodies, 6, num_dofs)
-        _mass_matrix = self.gym.acquire_mass_matrix_tensor(self.sim, 'franka')  # shape = (num_envs, num_dofs, num_dofs)
+        _jacobian = self.gym.acquire_jacobian_tensor(self.sim, 'kuka')  # shape = (num envs, num_bodies, 6, num_dofs)
+        _mass_matrix = self.gym.acquire_mass_matrix_tensor(self.sim, 'kuka')  # shape = (num_envs, num_dofs, num_dofs)
 
         self.root_state = gymtorch.wrap_tensor(_root_state)
         self.body_state = gymtorch.wrap_tensor(_body_state)
@@ -194,7 +194,7 @@ class FactoryBase(VecTask, FactoryABCBase):
         self.contact_force = self.contact_force.view(self.num_envs, self.num_bodies, 3)[..., 0:3]
 
         self.arm_dof_pos = self.dof_pos[:, 0:7]
-        self.arm_mass_matrix = self.mass_matrix[:, 0:7, 0:7]  # for Franka arm (not gripper)
+        self.arm_mass_matrix = self.mass_matrix[:, 0:7, 0:7]  # for KUKA arm (not gripper)
 
         self.hand_pos = self.body_pos[:, self.hand_body_id_env, 0:3]
         self.hand_quat = self.body_quat[:, self.hand_body_id_env, 0:4]
@@ -262,7 +262,7 @@ class FactoryBase(VecTask, FactoryABCBase):
         self.finger_midpoint_pos = (self.left_finger_pos + self.right_finger_pos) * 0.5
         self.fingertip_midpoint_pos = fc.translate_along_local_z(pos=self.finger_midpoint_pos,
                                                                  quat=self.hand_quat,
-                                                                 offset=self.asset_info_franka_table.franka_finger_length,
+                                                                 offset=self.asset_info_kuka_table.kuka_finger_length,
                                                                  device=self.device)
         # TODO: Add relative velocity term (see https://dynamicsmotioncontrol487379916.files.wordpress.com/2020/11/21-me258pointmovingrigidbody.pdf)
         self.fingertip_midpoint_linvel = self.fingertip_centered_linvel + torch.cross(self.fingertip_centered_angvel,
@@ -423,24 +423,24 @@ class FactoryBase(VecTask, FactoryABCBase):
             deriv_gains = torch.cat((self.cfg_ctrl['joint_deriv_gains'],
                                      self.cfg_ctrl['gripper_deriv_gains']), dim=-1).to('cpu')
             # No tensor API for getting/setting actor DOF props; thus, loop required
-            for env_ptr, franka_handle, prop_gain, deriv_gain in zip(self.env_ptrs, self.franka_handles, prop_gains,
+            for env_ptr, kuka_handle, prop_gain, deriv_gain in zip(self.env_ptrs, self.kuka_handles, prop_gains,
                                                                      deriv_gains):
-                franka_dof_props = self.gym.get_actor_dof_properties(env_ptr, franka_handle)
-                franka_dof_props['driveMode'][:] = gymapi.DOF_MODE_POS
-                franka_dof_props['stiffness'] = prop_gain
-                franka_dof_props['damping'] = deriv_gain
-                self.gym.set_actor_dof_properties(env_ptr, franka_handle, franka_dof_props)
+                kuka_dof_props = self.gym.get_actor_dof_properties(env_ptr, kuka_handle)
+                kuka_dof_props['driveMode'][:] = gymapi.DOF_MODE_POS
+                kuka_dof_props['stiffness'] = prop_gain
+                kuka_dof_props['damping'] = deriv_gain
+                self.gym.set_actor_dof_properties(env_ptr, kuka_handle, kuka_dof_props)
         elif self.cfg_ctrl['motor_ctrl_mode'] == 'manual':
             # No tensor API for getting/setting actor DOF props; thus, loop required
-            for env_ptr, franka_handle in zip(self.env_ptrs, self.franka_handles):
-                franka_dof_props = self.gym.get_actor_dof_properties(env_ptr, franka_handle)
-                franka_dof_props['driveMode'][:] = gymapi.DOF_MODE_EFFORT
-                franka_dof_props['stiffness'][:] = 0.0  # zero passive stiffness
-                franka_dof_props['damping'][:] = 0.0  # zero passive damping
-                self.gym.set_actor_dof_properties(env_ptr, franka_handle, franka_dof_props)
+            for env_ptr, kuka_handle in zip(self.env_ptrs, self.kuka_handles):
+                kuka_dof_props = self.gym.get_actor_dof_properties(env_ptr, kuka_handle)
+                kuka_dof_props['driveMode'][:] = gymapi.DOF_MODE_EFFORT
+                kuka_dof_props['stiffness'][:] = 0.0  # zero passive stiffness
+                kuka_dof_props['damping'][:] = 0.0  # zero passive damping
+                self.gym.set_actor_dof_properties(env_ptr, kuka_handle, kuka_dof_props)
 
     def generate_ctrl_signals(self):
-        """Get Jacobian. Set Franka DOF position targets or DOF torques."""
+        """Get Jacobian. Set KUKA DOF position targets or DOF torques."""
 
         # Get desired Jacobian
         if self.cfg_ctrl['jacobian_type'] == 'geometric':
@@ -459,7 +459,7 @@ class FactoryBase(VecTask, FactoryABCBase):
             self._set_dof_torque()
 
     def _set_dof_pos_target(self):
-        """Set Franka DOF position target to move fingertips towards target pose."""
+        """Set KUKA DOF position target to move fingertips towards target pose."""
 
         self.ctrl_target_dof_pos = fc.compute_dof_pos_target(
             cfg_ctrl=self.cfg_ctrl,
@@ -474,11 +474,11 @@ class FactoryBase(VecTask, FactoryABCBase):
 
         self.gym.set_dof_position_target_tensor_indexed(self.sim,
                                                         gymtorch.unwrap_tensor(self.ctrl_target_dof_pos),
-                                                        gymtorch.unwrap_tensor(self.franka_actor_ids_sim),
-                                                        len(self.franka_actor_ids_sim))
+                                                        gymtorch.unwrap_tensor(self.kuka_actor_ids_sim),
+                                                        len(self.kuka_actor_ids_sim))
 
     def _set_dof_torque(self):
-        """Set Franka DOF torque to move fingertips towards target pose."""
+        """Set KUKA DOF torque to move fingertips towards target pose."""
 
         self.dof_torque = fc.compute_dof_torque(
             cfg_ctrl=self.cfg_ctrl,
@@ -500,8 +500,8 @@ class FactoryBase(VecTask, FactoryABCBase):
 
         self.gym.set_dof_actuation_force_tensor_indexed(self.sim,
                                                         gymtorch.unwrap_tensor(self.dof_torque),
-                                                        gymtorch.unwrap_tensor(self.franka_actor_ids_sim),
-                                                        len(self.franka_actor_ids_sim))
+                                                        gymtorch.unwrap_tensor(self.kuka_actor_ids_sim),
+                                                        len(self.kuka_actor_ids_sim))
 
     def print_sdf_warning(self):
         """Generate SDF warning message."""
