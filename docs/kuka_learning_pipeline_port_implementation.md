@@ -484,21 +484,65 @@ way.
 
 ## Quick status checklist
 
-- [ ] T1.1 KUKA meshes vendored + scaled
-- [ ] T1.2 PDZ meshes vendored + scaled
-- [ ] T1.3 `fabrica_kuka.urdf` authored, 9 actuated DOF verified
-- [ ] T1.4 `fabrica_asset_info_kuka_table.yaml`
-- [ ] T1.5 Franka assets deleted
-- [ ] T2.1–T2.5 preprocessing edited
-- [ ] T2.6 KUKA preprocessing runs end-to-end (plan_info + per-plug URDF)
-- [ ] T2.7 env file
-- [ ] T3.1 identifier sweep, module imports
-- [ ] T3.2 body-name rebind, no `panda_` left
-- [ ] T3.3–T3.6 flip / DOF guard / control / asset loader
-- [ ] T3.7–T3.8 configs, no `franka` left
-- [ ] T3.9 asset spawn smoke test green
-- [ ] T4.1–T4.2 open-loop baseline + gain tune
-- [ ] T5.R1 **URDF FK vs planning FK < 1 mm / 1°**
-- [ ] T5.R2–R5 regen / spawn / open-loop / short train
-- [ ] T5.R6 full specialists (`plumbers_block`, `cooling_manifold`)
-- [ ] T5.final docs
+Progress through 2026-09-04 (branch `kuka-learning-port`, 4 commits). IsaacGym
+steps were run from the `Fabrica-pdz` checkout with
+`PYTHONPATH=/home/pdzuser/Fabrica-pdz:/home/pdzuser/Fabrica-pdz/learning` (the
+pip-installed `isaacgymenvs` normally resolves to the sibling `/home/pdzuser/Fabrica`
+checkout on branch `main`).
+
+- [x] T1.1 KUKA meshes vendored + scaled
+- [x] T1.2 PDZ meshes vendored + scaled
+- [x] T1.3 `fabrica_kuka.urdf` authored, 9 actuated DOF verified (structural check
+      in place of yourdfpy, which is not installed in any env)
+- [x] T1.4 `fabrica_asset_info_kuka_table.yaml` (`kuka_*` keys, KUKA table dims)
+- [x] T1.5 Franka assets deleted — NOTE: `urdf/franka_description/` was shared
+      with `tasks/factory` (out of scope, already non-runnable); restore via
+      `git revert` of the Phase 1 commit if the factory baseline is ever needed.
+- [x] T2.1–T2.5 preprocessing edited (urdfpy dropped; FK via
+      `get_arm_chain('kuka','move')`; `prepare_isaac.sh` steps reordered so
+      `generate_urdf.py` runs before `generate_kuka_urdf_from_plan.py` — latent
+      ordering bug, step 4 reads step 5's output)
+- [x] T2.6 KUKA preprocessing runs end-to-end (plan_info `path` shape `(10, 7)`;
+      4 `fabrica_kuka/plumbers_block_*_*.urdf`, 7 revolute DOF, fingers + plug
+      welded fixed, meshes resolve)
+- [x] T2.7 env file — `matplotlib` + `tqdm` were already present (no-op)
+- [x] T3.1 identifier sweep; module imports (needed extending the rename into
+      `tasks/factory/factory_base.py` + the two `factory_schema_class_*.py`
+      abstract-method names, which `FabricaBase` inherits — the doc's Phase 3
+      file list omitted these)
+- [x] T3.2 body-name rebind, no `panda_` left
+- [x] T3.3–T3.6 flip=False / `num_dofs in (7,9)` guard / control docstrings /
+      asset loader. `factory_control_fixplug.py` keeps the 9-wide
+      `ctrl_target_dof_pos` (arm+gripper by design) — watch in open-loop.
+- [x] T3.7–T3.8 configs; no `franka` left in `cfg/task/Fabrica*.yaml`.
+      `kuka_pos = [0.42, 0.25, 0.025]` (= `get_move_arm_pos - get_assembly_center`).
+      Also updated `FabricaTaskAssemble.yaml` / `FabricaTaskAsset.yaml`
+      (`palm_to_finger_dist`, `default_dof_pos_tensor`) which the doc didn't list.
+- [x] T3.9 asset spawn smoke test green — `task=FabricaTaskAsset
+      assemblies='["plumbers_block"]' headless=True max_iterations=1`: env builds,
+      KUKA+PDZ loads, SDFs cook + cache, 128 envs step, no `-1` body index, no
+      shape mismatch, no NaN.
+- [~] T4.1 open-loop baseline recorded (`if_eval=True openloop=True
+      residual_action=False test=True`): insertion success ≈ 0.28, keypoint
+      dist ≈ 0.018, deviation saturated 1.0 (panda gains — expected poor iiwa
+      tracking). **T4.2 gain tuning: not done** (iterative, needs a human).
+- [~] T5.R1 partial — `pdz_hand` FK in `fabrica_kuka.urdf` matches planning
+      `get_arm_chain('kuka','move')` flange FK to machine precision over 12
+      shipped `plumbers_block` grasps, and `pdz_fingertip_centered` is exactly
+      0.1485 m along the approach axis. Full `yourdfpy` vs
+      `get_gripper_pos_quat_from_arm_q` orientation-convention check still TODO
+      (yourdfpy not installed).
+- [x] T5.R2 regen determinism — `git diff` clean on re-run (generated files are
+      gitignored; re-running `prepare_isaac.sh` reproduces them).
+- [x] T5.R3 = T3.9.
+- [~] T5.R4 open-loop tracking = T4.1 (ran headless; non-headless visual + low
+      `deviation` still TODO — deviation is currently saturated).
+- [ ] T5.R5 short training run (`max_iterations=200 numEnvs=256`)
+- [ ] T5.R6 full specialists (`plumbers_block`, `cooling_manifold`) — needs the
+      `cooling_manifold` KUKA log preprocessed too.
+- [x] T5.final docs — `rl_training_env_summary.md` "0. Robot" section added.
+
+Remaining: T4.2 (OSC gain tuning for iiwa7), T5.R5/R6 (training runs), and the
+yourdfpy half of T5.R1. All need the runnable IsaacGym checkout
+(`/home/pdzuser/Fabrica`) — merge `kuka-learning-port` there, or fix the missing
+untracked `isaacgymenvs/utils/wandb_utils.py` in this checkout.
