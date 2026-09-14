@@ -21,7 +21,7 @@ Fabrica is a multi-step robotic assembly pipeline with five major independent bu
    - Must be installed via `pip install ./simulation`. If C++ source files in `simulation/` change, the module must be re-installed/re-compiled.
 4. **Rendering (`rendering/`)**: Visualization of results.
    - Powered by Blender (`bpy`), which dictates Python version requirements (<= 3.11).
-   - Use `rendering/run_rendering_blender.sh` or `rendering/run_rendering_opengl.sh` for visualizations.
+   - Use `rendering/run_rendering_blender.sh` or `rendering/run_rendering_opengl.sh` for visualizations. Both take `<log-root> <assembly>` and default to `logs/<log-root>/<assembly>`; when the plan dir has a different basename pass `--run <basename>` or `--log-dir <path>`. Add `--paused` (OpenGL) for the interactive viewer instead of an MP4.
 5. **Real Robot (`real_robot/`)**: Hardware execution using Franka Emika Panda.
    - Calibration is extremely tight. If altering reachability or camera viewpoints, check the hardcoded poses in `real_robot/robot_interface.py` (e.g., initial reset poses).
    - Includes VLM integration for error recovery (prompts in `real_robot/run.py`).

@@ -218,21 +218,28 @@ What `--markers aruco` produces, all under `"$OUT"/fixture/`:
   must read `opencv.marker_length_m` from this file, never hardcode it, and
   re-read after any regeneration.  `status: ok`.  Full schema + the
   fixture-pose recipe: `docs/aruco_pickup_fixture.md`.
-- `fixture_body.stl` + `fixture_markers.stl` (millimetres, `x10`) and
-  `fixture.3mf` - the multi-material print pair: light body + dark recessed
-  (2.5 mm) ArUco modules.  `vol(body) + vol(markers) == vol(fixture.obj) x 1000`.
-  The body STL carries a few open edges on the recess rims (PrusaSlicer
-  auto-repairs on import); `fixture.obj` itself is watertight.
-- **8 mm mounting holes**: plain through-bores on a 5 cm grid drilled straight
-  into the solid slab - the four outer grid points (the clamp corners) are always
-  drilled, plus any interior point that clears the pockets and the ArUco tiles.
-  No countersink.  The envelope is unchanged by the holes.
+- `fixture_body.stl` + `fixture_markers_white.stl` + `fixture_markers_black.stl`
+  (millimetres, `x10`) and `fixture.3mf` - the 3-material print set: base
+  skeleton (any colour) + light border/code + black fill, recessed 2.5 mm.
+  `vol(body) + vol(white) + vol(black) == vol(fixture.obj) x 1000`.  The body STL
+  carries a few open edges on the recess rims (PrusaSlicer auto-repairs on
+  import); `fixture.obj` itself is watertight.  The "white" inlay may be printed
+  a light saturated matte yellow instead of white (ArUco thresholds on
+  luminance) - see `docs/aruco_pickup_fixture.md` §4.
+- **8 mm mounting holes**: plain through-bores on the 5 cm lattice, **rim ring
+  only** - the four clamp corners are always drilled, plus any other outer-ring
+  point that clears the pockets and the ArUco white-footprints.  No interior
+  holes, no countersink.  The envelope is unchanged by the holes.
 
 Downstream perception builds a `cv2.aruco.Board` from `markers.json`
 (`opencv.board_obj_points_m` + `opencv.marker_length_m`) and recovers the fixture
 pose; apply the native->graspplanning / native->gazebo transforms from
 `kuka_plumbers_block_fixture_pose_handoff.md` as needed.  Regenerating the fixture
-makes any existing `motion.pkl` / `traj.npy` in that log dir stale.
+makes any existing `motion.pkl` / `traj.npy` in that log dir stale — the
+`run_motion_plan_reliable.py` step above rebuilds `motion.pkl`; regenerate
+`traj.npy` with `rendering/render_motion_plan.py` (see
+`docs/aruco_pickup_fixture_quickstart.md` §6a).  It **also** makes the ROS-side
+Gazebo asset snapshot stale — see §7.
 
 Last regeneration: motion planning accepted on seed 0 (first attempt); fresh
 dense validation `success: True`, `failures: []`, 4 insertion segments / 952
@@ -276,11 +283,13 @@ Outputs, all under `"$OUT"/fixture/`:
   `z = 0.5 cm`.  Same schema and `opencv` block as Plumber's block.  **Marker
   side here is 30.00 mm, vs 23.55 mm for Plumber's block - always read
   `opencv.marker_length_m` from the file, never hardcode it.**
-- `fixture_body.stl` + `fixture_markers.stl` (mm, `x10`) + `fixture.3mf` - the
-  multi-material print pair; `vol(body) + vol(markers) == vol(fixture.obj) x 1000`
-  (exact to < 0.05 mm3).
-- **8 mm mounting holes**: 11 plain through-bores on the 5 cm grid (4 clamp
-  corners + 7 interior points clear of pockets and ArUco tiles).
+- `fixture_body.stl` + `fixture_markers_white.stl` + `fixture_markers_black.stl`
+  (mm, `x10`) + `fixture.3mf` - the 3-material print set;
+  `vol(body) + vol(white) + vol(black) == vol(fixture.obj) x 1000` (exact to
+  < 0.05 mm3).
+- **8 mm mounting holes**: plain through-bores on the 5 cm lattice, rim ring only
+  (4 clamp corners + any other outer-ring point clear of pockets and ArUco
+  white-footprints; interior points not attempted).
 
 Last regeneration: fixture generated in ~1.6 s; ArUco markers 30.00 mm,
 `status: ok`; `pickup.json` identical to the shipped reference to 1e-14; body +
@@ -297,8 +306,10 @@ Full detail in `"$OUT"/stats.json` (`motion_plan_attempts`) and
 
 The pipeline produces four assembly plans across two log roots. The executor
 (`real_robot/run.py --fn <motion.pkl>`), the viewer
-(`rendering/run_rendering_opengl.sh <log-root> <assembly>`) and the validator all
-take one of these directories:
+(`rendering/run_rendering_opengl.sh <log-root> <assembly>`, or
+`run_rendering_blender.sh`; add `--run <basename>` / `--log-dir <path>` when the
+run dir is not named after the assembly) and the validator all take one of these
+directories:
 
 | Plan | Directory | In git? |
 |---|---|---|
@@ -318,8 +329,34 @@ How each is generated:
 - `logs/kuka_pdz8_pb_aruco/*` and `logs/kuka_pdz8_cm_aruco/*` are gitignored and
   produced by the §6a / §6b command blocks.
 - `motion.pkl` and `commands.pkl` are written by `planning/run_motion_plan.py`
-  (~lines 428-431), driven by `planning/run_motion_plan_reliable.py`, which tries
+  (~lines 466-469), driven by `planning/run_motion_plan_reliable.py`, which tries
   seeds 0-4 and keeps the first that passes the dense insertion replay.
+- Transport trajectory repair is **on by default** since 2026-09-04
+  (`config.TRANSPORT_REPAIR_ENABLED = True`). The `run_motion_plan[_reliable].py`
+  commands above therefore produce repaired transport paths; pass
+  `--repair-transport off` to reproduce the pre-repair planner. See
+  `docs/transport_repair_flag_reference.md` and
+  `docs/transport_repair_default_on_handoff.md`.
+- To rebuild only the trajectory-side artifacts of an existing plan dir (motion
+  plan, `traj.npy` render, Gazebo spawn snapshot) without redoing sequence /
+  grasps / fixture, see `docs/regen_motion_render_gazebo_quickstart.md`.
+
+### Downstream consumer: the dual-arm ROS / Gazebo bringup
+
+The `lbr_dual_arm_pdz_bringup` package (ROS 2 workspace, separate repo) also
+replays these plans, selected in its `config/plan_selection.yaml` by a `log_dir`
+pointing at one of the dirs above. For Gazebo it does **not** read that dir's
+`fixture/` live — it spawns from a **pre-baked snapshot** it keeps under
+`config/plan_<name>/` (`spawn_poses.json` + `models/**`), generated once by that
+package's `tools/generate_gz_assets.py` from `<log-dir>/fixture/{fixture.obj,
+pickup.json}` + `assets/fabrica/<assembly>/{0..N}.obj`.
+
+**So any fixture re-gen or re-plan here, and any repoint of that `log_dir`, makes
+the snapshot stale** — Gazebo then shows the old fixture shape and old pickup
+poses against the new `motion.pkl`. Re-run `generate_gz_assets.py` with the same
+`--out-dir` on the ROS side (no `colcon build` needed with `--symlink-install`;
+kill any running `ign gazebo` first). `traj.npy` (held-part viz, §6a) is the
+other ROS-side artifact that must be regenerated.
 
 ## Fixed geometry and success-critical parameters
 

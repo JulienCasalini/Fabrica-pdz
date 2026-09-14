@@ -11,6 +11,7 @@ moviepy==1.0.3
 networkx==2.6.3
 numpy==1.21.4
 numpy-stl==3.1.2
+pin  # Pinocchio 3.x: FK + analytic frame Jacobian for STOMP singularity recovery (kuka-pdz8 env pins pin==4.1.0)
 opencv-python
 Pillow
 protobuf==3.20.3

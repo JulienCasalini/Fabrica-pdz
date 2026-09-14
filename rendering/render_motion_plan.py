@@ -87,7 +87,7 @@ def get_camera_option(option):
     return camera_lookat, camera_pos
 
 
-def render_motion_plan(assembly_dir, log_dir, record_path=None, make_gif=False, camera_lookat=None, camera_pos=None, body_color_map=None, seed=0, fps=None, frame_stride=1, pause_at_start=False):
+def render_motion_plan(assembly_dir, log_dir, record_path=None, make_gif=False, camera_lookat=None, camera_pos=None, body_color_map=None, seed=0, fps=None, frame_stride=1, pause_at_start=False, slowdown=1.0):
 
     grasps_path = os.path.join(log_dir, 'grasps.pkl')
     if not os.path.exists(grasps_path):
@@ -215,7 +215,13 @@ def render_motion_plan(assembly_dir, log_dir, record_path=None, make_gif=False, 
     sim.set_state_his(q_his, [np.zeros_like(q_his[0]) for _ in range(len(q_his))])
 
     if record_path is not None:
-        SimRenderer.replay(sim, record=True, record_path=record_path, make_video=not make_gif, fps=fps)
+        # slowdown divides the playback framerate: slowdown=4 writes the same
+        # frames at 1/4 the rate, i.e. a 4x slower MP4. Only the recorded video
+        # is affected; traj.npy below is unchanged.
+        if slowdown <= 0:
+            raise ValueError('slowdown must be positive')
+        record_fps = (fps if fps is not None else 30) / slowdown
+        SimRenderer.replay(sim, record=True, record_path=record_path, make_video=not make_gif, fps=record_fps)
     else:
         sim.viewer_options.paused = pause_at_start
         # A paused interactive replay should remain available until its window
@@ -242,6 +248,10 @@ if __name__ == '__main__':
     parser.add_argument('--camera-pos', type=float, nargs=3, default=None)
     parser.add_argument('--seed', type=int, default=0)
     parser.add_argument('--fps', type=int, default=30)
+    parser.add_argument('--slowdown', type=float, default=4.0,
+        help='divide the recorded MP4 framerate by this factor (default 4 => 4x '
+             'slower playback). Only affects --record-path output, not traj.npy '
+             'or the interactive viewer.')
     parser.add_argument('--frame-stride', type=int, default=1,
         help='record every Nth planned state while always retaining the final state')
     parser.add_argument('--pause-at-start', action='store_true',
@@ -255,4 +265,4 @@ if __name__ == '__main__':
         camera_pos = args.camera_pos
     
     render_motion_plan(args.assembly_dir, args.log_dir, 
-        record_path=args.record_path, make_gif=args.make_gif, camera_lookat=camera_lookat, camera_pos=camera_pos, seed=args.seed, fps=args.fps, frame_stride=args.frame_stride, pause_at_start=args.pause_at_start)
+        record_path=args.record_path, make_gif=args.make_gif, camera_lookat=camera_lookat, camera_pos=camera_pos, seed=args.seed, fps=args.fps, frame_stride=args.frame_stride, pause_at_start=args.pause_at_start, slowdown=args.slowdown)

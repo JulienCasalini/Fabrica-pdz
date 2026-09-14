@@ -25,11 +25,11 @@ marker to fit (12 mm floor, `status: markers_small`) rather than failing.
 
 | | `--markers none` (default, unchanged) | `--markers aruco` |
 |---|---|---|
-| Mounting holes | 4 countersunk corner pads (`add_countersunk_pads_to_fixture`) | **plain 8 mm through-bores on a 5 cm grid** drilled into the solid slab; 4 clamp corners forced + interior points clear of pockets / markers. No countersink. |
+| Mounting holes | 4 countersunk corner pads (`add_countersunk_pads_to_fixture`) | **plain 8 mm through-bores on the 5 cm grid, rim only** — the outer ring of the lattice; 4 clamp corners forced + the rest of the ring where it clears pockets / marker footprints. No interior holes, no countersink. |
 | Gripper mould offset | `MOLD_EDGE_OFFSET_GRIPPER = [0.8, 0.8, 0.4]` cm | `[1.2, 1.2, 2.5]` cm (`MOLD_EDGE_OFFSET_GRIPPER_ARUCO`) — wider XY wall gap, aggressively deeper vertical channel for the descending PDZ gripper |
 | Rim | as carved (~20 × 20 cm) | `-X`/`+X` slab rim widened out to the **25 × 20 cm cap** (`FIXTURE_MAX_FOOTPRINT`), slab layer only |
-| ArUco board | none | 6 markers, `DICT_4X4_50`, flush multi-material inlay + `markers.json` |
-| Extra outputs | — | `markers.json`, `fixture_body.stl`, `fixture_markers.stl`, `fixture.3mf` |
+| ArUco board | none | 6 markers, `DICT_4X4_50`, flush **3-material** inlay (base skeleton + white border/code + black fill) + `markers.json` |
+| Extra outputs | — | `markers.json`, `fixture_body.stl`, `fixture_markers_white.stl`, `fixture_markers_black.stl`, `fixture.3mf` |
 
 **The assembly plan never depends on any fixture parameter.** Sequence and
 grasps come from `precedence.pkl` / `tree_opt.pkl` / `grasps.pkl`; the widen /
@@ -41,7 +41,9 @@ New / changed code:
 
 - `planning/utils/fixture_markers.py` — **new**. Ported from
   `Fabrica/planning/utils/fixture_markers.py`, adapted for multi-edge marker
-  packing (`-X`/`+X`/`+Y`), a shared id pool, and the `markers.json` schema in §3.
+  packing (`-X`/`+X`/`+Y`), a shared id pool, the `markers.json` schema in §3, and
+  the **3-material** inlay (`_marker_inlay_solids` → pocket / white / black;
+  returns `(fixture, body, white, black, meta)`).
 - `planning/utils/fixture_countersunk.py` — `generate_through_hole()` added (plain
   cylindrical bore, no countersink).
 - `planning/run_fixture_gen.py` — `--markers` flag; `widen_fixture_rim_for_markers`,
@@ -62,13 +64,26 @@ New / changed code:
 - Raw carved board ≈ 20 × 20 cm; the `-X`/`+X` slab rim (`z ≤ 0.5 cm`) is unioned
   out to 25 cm so the ArUco strips have bare slab. Pockets, Z height and
   `pickup.json` are untouched (asserted).
-- **8 mm holes**: grid `x = -10, -5, 0, 5, 10`; `y = -60.2, -55.2, -50.2, -45.2`
-  (5 cm pitch, centred). Drilled where clear — last run: `(-10, -60.2)`,
-  `(-10, -45.2)`, `(-5, -60.2)`, `(10, -60.2)`, `(10, -45.2)` (4 corners + 1).
-  Plain through-bores, no countersink; envelope unchanged.
-- **6 ArUco markers**, `DICT_4X4_50`, ids `0–5` — 3 on the `-X` edge
-  (`x ≈ -10.83`), 3 on the `+X` edge (`x ≈ 10.83`), `y ≈ -55.8 / -52.7 / -49.6`.
-  Coplanar on the slab top (`z = 0.5 cm`). Recessed `INLAY_DEPTH = 0.25 cm`.
+- **8 mm holes**: the 5 cm lattice is `x = -10, -5, 0, 5, 10`;
+  `y = -60.2, -55.2, -50.2, -45.2` (centred). Only the **outer ring** is drilled
+  (`x ∈ {-10, 10}` or `y ∈ {-60.2, -45.2}`) — interior points are never attempted.
+  Last run: `(-10, -60.2)`, `(-10, -45.2)`, `(-5, -60.2)`, `(10, -60.2)`,
+  `(10, -45.2)` (4 corners + 1). Plain through-bores, no countersink; envelope
+  unchanged. Kept `HOLE_MARKER_CLR` clear of each marker's **white footprint**
+  (pocket incl. white border), not just the black square.
+- **Up to 6 ArUco markers** (`MARKERS_MAX`), `DICT_4X4_50` — 3 on the `-X` edge,
+  3 on the `+X` edge, coplanar on the slab top (`z = 0.5 cm`), recessed
+  `INLAY_DEPTH = 0.25 cm`. Ids are assigned **interleaved across the edges** (even
+  ids `-X`, odd ids `+X`) so a board capped below one edge's capacity keeps a wide
+  baseline. (The shipped `logs/kuka_pdz8_pb_aruco` reference predates the
+  interleave and has ids `0–2` on `-X`, `3–5` on `+X`.)
+- **3-material inlay** (see §4): the base skeleton is cut out under each marker
+  by `marker_side + 2·white_border` and filled with a white solid (light data
+  modules + the quiet-zone border frame) and a black solid (dark modules + the
+  1-module border ring). `white_border = max(MARKER_WHITE_BORDER_CM,
+  QUIET_RATIO·marker_side)` — 3.9 mm here. The skeleton can be printed any colour.
+- How the markers interact with the parts / islands / screws / envelope:
+  [`aruco_marker_displacement_analysis.md`](aruco_marker_displacement_analysis.md).
 - **Marker side = 23.55 mm.** Rim-limited down from the 30 mm `MARKER_SIZE_MAX`
   (`min(MARKER_SIZE_MAX, (strip_w - 2·STRIP_MARGIN - ISLAND_CLEARANCE) /
   (1 + 2·QUIET_RATIO))`). 23.55 mm > the 20 mm `MARKER_SIZE_MIN` floor →
@@ -91,6 +106,7 @@ OpenCV-ready fields are in **metres**.
   "marker_size_cm": 2.355,
   "marker_size_m":  0.02355,          // OpenCV markerLength (black square incl. its 1-module border)
   "quiet_zone_cm":  0.3925,           // white border OUTSIDE the marker; not part of markerLength
+  "white_border_cm": 0.3925,          // printed-white frame each side (max(MARKER_WHITE_BORDER_CM, 1 module))
   "inlay_depth_cm": 0.25,
   "plane_z_cm":     0.5,              // marker plane, in the fixture frame
 
@@ -108,6 +124,7 @@ OpenCV-ready fields are in **metres**.
       "size_cm": 2.355, "size_m": 0.02355,
       "center_cm":  [-10.83, -55.84, 0.5],
       "corners_cm": [[..],[..],[..],[..]],       // OpenCV order TL, TR, BR, BL (cm, fixture frame)
+      "white_footprint_cm": [[..],[..],[..],[..]], // recessed pocket / white-border outline (screw keep-out)
       "obj_points_m": [[..],[..],[..],[..]],     // same 4 corners in metres - this marker's Board objPoints
       "T_fixture_marker_m": [[1,0,0,tx],[0,1,0,ty],[0,0,1,tz],[0,0,0,1]]
     }
@@ -152,21 +169,44 @@ scale metadata; the mm → cm factor is fixed (÷10).
 
 ---
 
-## 4. Multi-material print files (`fixture/`)
+## 4. Multi-material print files (`fixture/`) — 3 objects
 
 | File | Role |
 |---|---|
-| `fixture_body.stl` | print body = fixture minus the recessed ArUco modules. **Millimetres** (`×10`). Filament 1 (matte light). Carries a few open edges on the recess rims — PrusaSlicer auto-repairs on import; `fixture.obj` itself is watertight. |
-| `fixture_markers.stl` | the recessed black ArUco module solids (2.5 mm deep). **Millimetres.** Filament 2 (matte black). |
-| `fixture.3mf` | both objects, coloured and aligned, one file. Best-effort. |
+| `fixture_body.stl` | **base skeleton** = fixture minus the recessed marker pockets. **Millimetres** (`×10`). Filament 1 — **any colour**. A few open edges on the recess rims — PrusaSlicer auto-repairs on import; `fixture.obj` itself is watertight. |
+| `fixture_markers_white.stl` | the **"white" inlay**: light data modules + the border frame (quiet zone) around every marker, 2.5 mm deep. **Millimetres.** Filament 2 — matte white, **or a light saturated matte yellow** (see "Filament choice" below). |
+| `fixture_markers_black.stl` | the **black** inlay: dark data modules + each marker's 1-module border ring, 2.5 mm deep. **Millimetres.** Filament 3 (matte black — keep it genuinely dark). |
+| `fixture.3mf` | all three objects, coloured and aligned, one file. Best-effort. |
 | `fixture.obj` | single-material collision / reference solid — **not** for printing. |
 | `markers.json` | perception input (§3) — stays on the planning / perception side, never goes to the slicer. |
 
-`vol(fixture_body.stl) + vol(fixture_markers.stl) == vol(fixture.obj) × 1000`
-(exact split; the 8 mm holes are drilled into both). Slice per
-`Fabrica/docs/printing_aruco_quickstart.md` §2 (matte filaments, ironing on
-topmost surface, raised black→white purge, wipe tower on, 0.15–0.20 mm layers →
-the 2.5 mm inlay is 12–17 opaque black layers).
+`vol(fixture_body) + vol(fixture_markers_white) + vol(fixture_markers_black) ==
+vol(fixture.obj) × 1000` (exact split; the rim 8 mm holes are drilled into the
+body and never touch the inlay). White + black together tile each recessed pocket
+exactly. Slice per `Fabrica/docs/printing_aruco_quickstart.md` §2 (matte
+filaments, ironing on the topmost surface, raised dark→light purge, wipe tower
+on, 0.15–0.20 mm layers → the 2.5 mm inlay is 12–17 opaque layers). The base
+skeleton no longer has to be a light colour — the quiet zone is real light
+filament now.
+
+### Filament choice for the "white" inlay
+
+`cv2.aruco.detectMarkers` thresholds on **luminance**, not hue, so the light inlay
+does not have to be white — **a light, saturated matte yellow works** (pure yellow
+is ~226/255 in greyscale vs 255 for white; the dark modules are ~20). OpenCV's
+adaptive threshold has ample margin at that contrast.
+
+- Use lemon / standard yellow. **Avoid** mustard, gold, amber or any translucent
+  yellow — they drop the luminance and cause missed detections.
+- Keep filament 3 genuinely dark and matte; the black/light *ratio* is what
+  matters.
+- Margin is thinner on the small-marker footprints (`status: markers_small`,
+  12–20 mm) and at long camera range — prefer white there, and shoot a test frame
+  at the real working distance either way.
+- The border frame is part of this same object, so it takes the inlay colour too;
+  it only needs to contrast with each marker's black border ring.
+- `fixture.3mf` tags this object near-white (`[245,245,245]`) as a slicer display
+  hint only — load whatever filament you like, the geometry is unaffected.
 
 ---
 
@@ -215,11 +255,12 @@ must match.
 |---|---|---|
 | `--marker-max-footprint` / `FIXTURE_MAX_FOOTPRINT` | `[25, 20]` cm default | hard cap for the widened board; regeneration raises if it is still exceeded. Pass `30 30` for a busier assembly (`cooling_manifold`). Never above `30 30` (the modelled KUKA table limit). |
 | `MOLD_EDGE_OFFSET_GRIPPER_ARUCO` | `[1.2, 1.2, 2.5]` cm | gripper pass-through channel inflation (`aruco` path only) |
-| `SCREW_PITCH` / `SCREW_HOLE_DIAMETER` | `5.0` / `0.8` cm | mounting-hole grid pitch / plain bore diameter |
-| `HOLE_EDGE_INSET` / `HOLE_ISLAND_CLR` / `HOLE_MARKER_CLR` | `1.1` / `1.0` / `0.7` cm | hole keep-outs from slab edge / pocket / ArUco tile |
-| `MARKERS_MIN` | `3` | regeneration fails below this many placed markers (`no_fit`) |
+| `SCREW_PITCH` / `SCREW_HOLE_DIAMETER` | `5.0` / `0.8` cm | mounting-hole grid pitch / plain bore diameter. Only the lattice's **outer ring** is drilled — `plan_slab_screw_holes` never tries interior points. |
+| `HOLE_EDGE_INSET` / `HOLE_ISLAND_CLR` / `HOLE_MARKER_CLR` | `1.1` / `1.0` / `0.7` cm | hole keep-outs from slab edge / pocket / ArUco **white footprint** (pocket incl. border) |
+| `MARKER_WHITE_BORDER_CM` | `0.20` cm | **min** printed-white frame outside the detectable square. Effective border = `max(this, QUIET_RATIO·marker_side)`, so the ArUco quiet zone is always white regardless of the skeleton colour. |
+| `MARKERS_MIN` / `MARKERS_MAX` | `2` / `6` | regeneration fails below `MARKERS_MIN` placed markers (`no_fit`); never more than `MARKERS_MAX` are placed (extra clean tiles dropped, edges interleaved so a capped board keeps a wide baseline). The size sweep is biggest-first and stops at the first side that packs `>= MARKERS_MIN`, so a **bigger marker always wins over a smaller-but-more-numerous** board. |
 | `MARKER_SIZE_MAX` / `MARKER_SIZE_MIN` | `3.0` / `2.0` cm | preferred side / warn-below (`status: markers_small`) |
-| `MARKER_SIZE_ABS_MIN` / `MARKER_SIZE_STEP` | `1.2` / `0.05` cm | shrink-to-fit floor / sweep granularity. `fixture_markers.py` sizes the marker off the island *bounding box* first (keeps `plumbers_block` identical); if that does not pack `>= MARKERS_MIN` clean tiles it steps the marker down from there to the floor. |
-| `INLAY_DEPTH` | `0.25` cm | black-module recess depth = filament-2 thickness |
+| `MARKER_SIZE_ABS_MIN` / `MARKER_SIZE_STEP` | `1.2` / `0.05` cm | shrink-to-fit floor / sweep granularity. `fixture_markers.py` sizes the marker off the island *bounding box* first (keeps `plumbers_block` identical); if that does not pack `>= MARKERS_MIN` (2) clean tiles it steps the marker down from there to the floor, stopping at the first (largest) side that reaches 2. |
+| `INLAY_DEPTH` | `0.25` cm | white + black inlay recess depth = inlay-filament thickness |
 | `QUIET_RATIO` | `1/6` | white quiet zone each side (1 module) |
 | `STRIP_MARGIN` / `ISLAND_CLEARANCE` / `SCREW_KEEPOUT` | `0.10` / `0.20` / `1.0` cm | marker-tile clearances from slab edge / island / forced corner hole |

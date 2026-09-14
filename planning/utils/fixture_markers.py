@@ -11,9 +11,12 @@ dual-arm KUKA / PDZ fixture generator:
   * the marker side is taken from the island bounding-box gap when that packs a
     full board (keeps ``plumbers_block`` byte-identical), otherwise it is
     stepped down to fit the actual clean strip (12 mm floor -> status
-    ``markers_small``; below 3 markers -> ``no_fit``);
+    ``markers_small``; below ``MARKERS_MIN`` (2) markers -> ``no_fit``). The
+    sweep is biggest-first and stops as soon as >= 2 tiles fit, so a bigger
+    marker always wins over a smaller-but-more-numerous board;
   * markers are packed along the -X, +X and +Y slab edges (never the -Y,
-    robot-facing edge), as many as fit, drawing ids from one shared pool;
+    robot-facing edge), up to ``MARKERS_MAX`` (6), drawing ids from one shared
+    pool;
   * ``markers.json`` records, per marker, the corner points in the fixture-native
     cm frame **and** a 4x4 ``T_fixture_marker`` in **metres** (marker-local frame:
     axes parallel to the fixture frame, +Z up out of the slab top, identity
@@ -43,10 +46,18 @@ MARKER_ID_POOL = list(range(50))   # assigned in order to however many markers f
 MARKER_SIZE_MAX = 3.0              # preferred black-square side (the OpenCV "marker"), cm
 MARKER_SIZE_MIN = 2.0             # below this -> status 'markers_small' (still emitted)
 MARKER_SIZE_ABS_MIN = 1.2        # below this a strip is treated as unusable
-MARKERS_MIN = 3                 # a placement with fewer usable markers than this is 'no_fit'
+MARKERS_MIN = 2                 # a placement with fewer usable markers than this is 'no_fit'.
+                               # The size sweep runs biggest-first and stops at the first side
+                               # that packs >= MARKERS_MIN, so markers are made as large as the
+                               # strip allows and the count falls out (never shrunk to get more).
+MARKERS_MAX = 6               # never place more than this many; extra clean tiles are dropped
 MARKER_SIZE_STEP = 0.05        # granularity of the shrink-to-fit sweep, cm
 QUIET_RATIO = 1.0 / 6.0         # white quiet zone each side, as a fraction of marker side (=1 module)
-INLAY_DEPTH = 0.25             # black modules recessed this far below the slab top, cm
+MARKER_WHITE_BORDER_CM = 0.20  # min printed-white frame outside the detectable square, cm (~2 mm).
+                               # The effective frame is max(this, one quiet-zone module) so the
+                               # ArUco quiet zone is always white filament regardless of the
+                               # colour the base skeleton is printed in.
+INLAY_DEPTH = 0.25             # black + white inlay recessed this far below the slab top, cm
 STRIP_MARGIN = 0.10           # min clearance from a marker tile to the slab edge, cm
 ISLAND_CLEARANCE = 0.20      # keep tiles this far from the carved mold island, cm
 SCREW_KEEPOUT = 1.0         # keep tiles this far from a forced corner screw-hole centre, cm
@@ -71,35 +82,79 @@ def _section_polygon(mesh, z):
     return unary_union(polys)
 
 
-def _marker_black_solid(bits, cx, cy, top_z, marker_size, inlay_depth):
-    """Single watertight mesh of the black (0) region of the 6x6 grid, recessed ``inlay_depth``
-    below ``top_z``. Row 0 -> +Y, col 0 -> -X. Adjacent black cells merge cleanly (shapely)."""
-    module = marker_size / GRID
-    x0 = cx - marker_size / 2.0
-    y0 = cy - marker_size / 2.0
-    squares = []
-    for r in range(GRID):
-        for c in range(GRID):
-            if bits[r, c] != 0:
-                continue  # white -> body material
-            mx = x0 + c * module
-            my = y0 + (GRID - 1 - r) * module
-            squares.append(Polygon([(mx, my), (mx + module, my),
-                                    (mx + module, my + module), (mx, my + module)]))
-    region = unary_union(squares).buffer(1e-6).buffer(-1e-6)  # heal touching-edge slivers
-    geoms = list(region.geoms) if region.geom_type == 'MultiPolygon' else [region]
+def _extrude_region(region, top_z, inlay_depth):
+    """Extrude a (possibly multi-part) shapely polygon down from ``top_z`` by ``inlay_depth``.
+    Returns one watertight mesh, or ``None`` if the region has no area."""
+    geoms = list(region.geoms) if region.geom_type in ('MultiPolygon', 'GeometryCollection') else [region]
     parts = []
     for g in geoms:
+        if g.is_empty or getattr(g, 'area', 0.0) < 1e-9:
+            continue
         solid = trimesh.creation.extrude_polygon(g, height=inlay_depth)
         solid.apply_translation([0.0, 0.0, top_z - inlay_depth])
         parts.append(solid)
+    if not parts:
+        return None
     return trimesh.util.concatenate(parts) if len(parts) > 1 else parts[0]
+
+
+def _marker_inlay_solids(bits, cx, cy, top_z, marker_size, white_margin, inlay_depth):
+    """The three ingredients of one recessed marker tile, each extruded ``inlay_depth`` below
+    ``top_z``:
+
+      * ``pocket`` - the full square footprint (marker side + 2 * ``white_margin``), cut out
+        of the base skeleton;
+      * ``black``  - the 0 (dark) modules of the 6x6 grid, incl. the 1-module border ring;
+      * ``white``  - everything else inside the pocket: the 1 (light) data modules **and** the
+        ``white_margin`` frame outside the detectable square (the printed quiet zone).
+
+    ``black`` and ``white`` are disjoint and tile ``pocket`` exactly, so
+    ``vol(body) + vol(white) + vol(black) == vol(reference solid)``.
+    Row 0 -> +Y, col 0 -> -X (matches ``_marker_corners`` / OpenCV)."""
+    module = marker_size / GRID
+    x0 = cx - marker_size / 2.0
+    y0 = cy - marker_size / 2.0
+    black_squares = []
+    for r in range(GRID):
+        for c in range(GRID):
+            if bits[r, c] != 0:
+                continue
+            mx = x0 + c * module
+            my = y0 + (GRID - 1 - r) * module
+            black_squares.append(Polygon([(mx, my), (mx + module, my),
+                                          (mx + module, my + module), (mx, my + module)]))
+    black_region = unary_union(black_squares).buffer(1e-6).buffer(-1e-6)  # heal slivers
+
+    s = marker_size / 2.0 + white_margin
+    pocket_region = Polygon([(cx - s, cy - s), (cx + s, cy - s),
+                             (cx + s, cy + s), (cx - s, cy + s)])
+    white_region = pocket_region.difference(black_region).buffer(1e-6).buffer(-1e-6)
+
+    pocket = _extrude_region(pocket_region, top_z, inlay_depth)
+    black = _extrude_region(black_region, top_z, inlay_depth)
+    white = _extrude_region(white_region, top_z, inlay_depth)
+    if black is None or white is None:
+        raise ValueError(f'marker at ({cx:.2f}, {cy:.2f}) has an empty black or white region')
+    return pocket, white, black
 
 
 def _marker_corners(cx, cy, top_z, marker_size):
     """OpenCV corner order (top-left, top-right, bottom-right, bottom-left) of the marker
     square (border included, quiet zone excluded), in the fixture native frame (cm)."""
     h = marker_size / 2.0
+    return [
+        [cx - h, cy + h, top_z],
+        [cx + h, cy + h, top_z],
+        [cx + h, cy - h, top_z],
+        [cx - h, cy - h, top_z],
+    ]
+
+
+def _pocket_corners(cx, cy, top_z, marker_size, white_margin):
+    """The recessed pocket / printed-white footprint (detectable square + ``white_margin``
+    frame each side), same corner order as ``_marker_corners``. Used as the screw keep-out
+    so a mounting bore never lands under the white border."""
+    h = marker_size / 2.0 + white_margin
     return [
         [cx - h, cy + h, top_z],
         [cx + h, cy + h, top_z],
@@ -158,11 +213,19 @@ def add_aruco_markers_to_fixture(fixture_mesh, min_fixture_y, slab_top_z,
     marker tiles are kept ``SCREW_KEEPOUT`` clear of them so the drill step downstream can
     always place those four holes.
 
-    Returns ``(fixture_mesh, body_mesh, markers_mesh, meta)`` where ``fixture_mesh`` is
-    geometrically unchanged (the single-material reference solid), ``body_mesh`` is it minus
-    the recessed black module prisms, ``markers_mesh`` is the union of those prisms, and
-    ``meta`` is the ``markers.json`` payload. ``markers_mesh`` / ``meta['markers']`` are
-    empty if nothing fits.
+    Returns ``(fixture_mesh, body_mesh, white_mesh, black_mesh, meta)``:
+
+      * ``fixture_mesh`` - geometrically unchanged single-material reference solid;
+      * ``body_mesh``    - the base skeleton: ``fixture_mesh`` minus the recessed marker
+        pockets (print it in any colour);
+      * ``white_mesh``   - the printed-white inlay: the light data modules + the white border
+        frame (quiet zone) around every marker;
+      * ``black_mesh``   - the printed-black inlay: the dark data modules + each marker's
+        1-module border ring;
+      * ``meta``         - the ``markers.json`` payload.
+
+    ``white_mesh`` / ``black_mesh`` are ``None`` and ``meta['markers']`` empty if nothing
+    fits. ``vol(body) + vol(white) + vol(black) == vol(fixture_mesh)`` exactly.
     """
     bits_by_id, dict_name = load_marker_bits()
     bounds0 = fixture_mesh.bounds.copy()
@@ -172,7 +235,7 @@ def add_aruco_markers_to_fixture(fixture_mesh, min_fixture_y, slab_top_z,
     if slab_poly is None or island_poly is None:
         if verbose:
             print('[fixture_markers] could not slice slab / island; skipping markers')
-        return fixture_mesh, fixture_mesh.copy(), None, _empty_meta(dict_name, 'no_section')
+        return fixture_mesh, fixture_mesh.copy(), None, None, _empty_meta(dict_name, 'no_section')
 
     sx_lo, sy_lo, sx_hi, sy_hi = slab_poly.bounds
     ix_lo, iy_lo, ix_hi, iy_hi = island_poly.bounds
@@ -182,7 +245,7 @@ def add_aruco_markers_to_fixture(fixture_mesh, min_fixture_y, slab_top_z,
     for c in screw_keepout_centers:
         usable = usable.difference(Point(float(c[0]), float(c[1])).buffer(SCREW_KEEPOUT))
     if usable.is_empty:
-        return fixture_mesh, fixture_mesh.copy(), None, _empty_meta(dict_name, 'no_fit')
+        return fixture_mesh, fixture_mesh.copy(), None, None, _empty_meta(dict_name, 'no_fit')
 
     # size the marker off the widest bare edge strip (-X, +X or +Y) as an upper bound.
     # This is the island *bounding box* gap - it can be optimistic when relief channels
@@ -193,21 +256,29 @@ def add_aruco_markers_to_fixture(fixture_mesh, min_fixture_y, slab_top_z,
                     (strip_w - 2 * STRIP_MARGIN - ISLAND_CLEARANCE) / (1.0 + 2 * QUIET_RATIO))
 
     def _pack(marker_size):
-        """Every clean tile centre for ``marker_size``, packed along -X / +X / +Y and
-        de-duplicated at the corners."""
+        """Up to ``MARKERS_MAX`` clean tile centres for ``marker_size``, packed along
+        -X / +X / +Y, interleaved across the three edges so a capped board keeps a wide
+        baseline, and de-duplicated at the corners."""
         tile = marker_size * (1.0 + 2 * QUIET_RATIO)
         half = tile / 2.0
         cx_left = sx_lo + STRIP_MARGIN + half
         cx_right = sx_hi - STRIP_MARGIN - half
         cy_back = sy_hi - STRIP_MARGIN - half
-        raw = []
-        raw += _pack_strip(usable, 'y', cx_left, sy_lo + half, sy_hi - half, tile, False)
-        raw += _pack_strip(usable, 'y', cx_right, sy_lo + half, sy_hi - half, tile, False)
-        raw += _pack_strip(usable, 'x', cy_back, sx_lo + half, sx_hi - half, tile, False)
+        strips = [
+            _pack_strip(usable, 'y', cx_left, sy_lo + half, sy_hi - half, tile, False),
+            _pack_strip(usable, 'y', cx_right, sy_lo + half, sy_hi - half, tile, False),
+            _pack_strip(usable, 'x', cy_back, sx_lo + half, sx_hi - half, tile, False),
+        ]
         uniq = []
-        for cx, cy in raw:
-            if all(abs(cx - ux) > half or abs(cy - uy) > half for ux, uy in uniq):
-                uniq.append((cx, cy))
+        for k in range(max((len(s) for s in strips), default=0)):
+            for s in strips:
+                if k >= len(s):
+                    continue
+                cx, cy = s[k]
+                if all(abs(cx - ux) > half or abs(cy - uy) > half for ux, uy in uniq):
+                    uniq.append((cx, cy))
+                    if len(uniq) >= MARKERS_MAX:
+                        return uniq
         return uniq
 
     # 1) try the bbox size first: for a fixture with a genuinely bare rim (plumbers_block)
@@ -232,45 +303,57 @@ def add_aruco_markers_to_fixture(fixture_mesh, min_fixture_y, slab_top_z,
         if verbose:
             print(f'[fixture_markers] no board of >= {MARKERS_MIN} markers fits the bare '
                   f'perimeter (bbox strip {strip_w:.2f} cm -> {size_bbox:.2f} cm marker); no fit')
-        return fixture_mesh, fixture_mesh.copy(), None, _empty_meta(
+        return fixture_mesh, fixture_mesh.copy(), None, None, _empty_meta(
             dict_name, 'no_fit', marker_size_cm=round(float(max(size_bbox, 0.0)), 4))
 
     tile = marker_size * (1.0 + 2 * QUIET_RATIO)
     status = 'ok' if marker_size >= MARKER_SIZE_MIN else 'markers_small'
-    half = tile / 2.0
+    # the printed-white frame outside the detectable square. One quiet-zone module in
+    # practice (>= MARKER_WHITE_BORDER_CM for every valid marker side); the pocket then
+    # coincides with the packing tile that _pack_strip already cleared against `usable`.
+    white_margin = max(MARKER_WHITE_BORDER_CM, marker_size * QUIET_RATIO)
 
     if verbose:
         note = '' if marker_size == size_bbox else f' (shrunk from {size_bbox:.2f} cm bbox estimate)'
         print(f'[fixture_markers] bbox strip {strip_w:.2f} cm -> marker {marker_size:.2f} cm{note}, '
-              f'tile {tile:.2f} cm, {len(uniq)} tiles, dict {dict_name}')
+              f'tile {tile:.2f} cm, {len(uniq)} tiles, white border {white_margin * 10:.1f} mm, '
+              f'dict {dict_name}')
 
     placed = list(zip(MARKER_ID_POOL, uniq))
 
-    prisms, markers_meta = [], []
+    pockets, whites, blacks, markers_meta = [], [], [], []
     for mid, (cx, cy) in placed:
-        prisms.append(_marker_black_solid(bits_by_id[mid], cx, cy, slab_top_z, marker_size, INLAY_DEPTH))
+        pk, wh, bk = _marker_inlay_solids(bits_by_id[mid], cx, cy, slab_top_z,
+                                          marker_size, white_margin, INLAY_DEPTH)
+        pockets.append(pk); whites.append(wh); blacks.append(bk)
         T = np.eye(4)
         T[:3, 3] = [cx / 100.0, cy / 100.0, slab_top_z / 100.0]  # cm -> m, identity rotation
         corners_cm = _marker_corners(cx, cy, slab_top_z, marker_size)
+        pocket_cm = _pocket_corners(cx, cy, slab_top_z, marker_size, white_margin)
         markers_meta.append({
             'id': int(mid),
             'size_cm': round(float(marker_size), 4),
             'size_m': round(float(marker_size) / 100.0, 6),
             'center_cm': [round(float(cx), 4), round(float(cy), 4), round(float(slab_top_z), 4)],
             'corners_cm': [[round(float(v), 4) for v in c] for c in corners_cm],
+            # the recessed pocket / printed-white footprint (detectable square + white
+            # border each side). Screw planning keeps mounting bores clear of this, not
+            # just of corners_cm.
+            'white_footprint_cm': [[round(float(v), 4) for v in c] for c in pocket_cm],
             # ready-to-use cv2.aruco.Board objPoints for THIS marker: the 4 corners in
             # metres, in the fixture frame, OpenCV order (TL, TR, BR, BL). Feed verbatim.
             'obj_points_m': [[round(float(v) / 100.0, 6) for v in c] for c in corners_cm],
             'T_fixture_marker_m': [[round(float(v), 6) for v in row] for row in T],
         })
 
-    # the prisms are pairwise disjoint -> concatenate is a clean multi-body solid; one
-    # manifold difference then splits the fixture into body + inlay with an exact volume
-    # match. (Per-marker boolean loops leave more open edges on the recess rims.)
-    markers_mesh = trimesh.util.concatenate(prisms) if len(prisms) > 1 else prisms[0]
+    # pockets are pairwise disjoint squares; subtract each from the fixture to get the base
+    # skeleton, then fill every pocket with its white + black inlay. white/black are disjoint
+    # and exactly tile their pocket -> vol(body) + vol(white) + vol(black) == vol(fixture).
+    white_mesh = trimesh.util.concatenate(whites) if len(whites) > 1 else whites[0]
+    black_mesh = trimesh.util.concatenate(blacks) if len(blacks) > 1 else blacks[0]
     body_mesh = fixture_mesh
-    for solid in prisms:  # per-marker: keeps every operand a clean single-body volume
-        body_mesh = trimesh.boolean.difference([body_mesh, solid], engine='manifold', check_volume=False)
+    for pk in pockets:  # per-marker: keeps every operand a clean single-body volume
+        body_mesh = trimesh.boolean.difference([body_mesh, pk], engine='manifold', check_volume=False)
 
     assert np.allclose(body_mesh.bounds, bounds0, atol=1e-3), \
         f'marker inlay changed the fixture bounding box: {bounds0.tolist()} -> {body_mesh.bounds.tolist()}'
@@ -295,6 +378,14 @@ def add_aruco_markers_to_fixture(fixture_mesh, min_fixture_y, slab_top_z,
         'marker_size_cm': round(float(marker_size), 4),
         'marker_size_m': marker_length_m,
         'quiet_zone_cm': round(float(marker_size * QUIET_RATIO), 4),
+        'white_border_cm': round(float(white_margin), 4),
+        'white_border_note': (
+            'the quiet zone is printed as the light inlay (fixture_markers_white.stl), a '
+            'separate object from the base skeleton so the skeleton can be any colour. '
+            'white_border_cm = max(MARKER_WHITE_BORDER_CM, one module) is the light frame each '
+            'side of the detectable square; it is NOT part of marker_length_m. The light inlay '
+            'need not be white - a light saturated matte yellow also works (ArUco thresholds '
+            'on luminance); avoid mustard / gold / translucent.'),
         'inlay_depth_cm': INLAY_DEPTH,
         'plane_z_cm': round(float(slab_top_z), 4),
         # --- ready-to-use OpenCV recipe: the robot MUST read marker_length_m from here,
@@ -325,5 +416,6 @@ def add_aruco_markers_to_fixture(fixture_mesh, min_fixture_y, slab_top_z,
 
     if verbose:
         print(f'[fixture_markers] placed {len(markers_meta)} markers: {meta["board_ids"]} '
-              f'(status {status}); marker_length = {marker_length_m * 1000:.2f} mm')
-    return fixture_mesh, body_mesh, markers_mesh, meta
+              f'(status {status}); marker_length = {marker_length_m * 1000:.2f} mm; '
+              f'inlay split white {white_mesh.volume:.2f} + black {black_mesh.volume:.2f} cm^3')
+    return fixture_mesh, body_mesh, white_mesh, black_mesh, meta

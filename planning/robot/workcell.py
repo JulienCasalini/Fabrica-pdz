@@ -141,7 +141,10 @@ def get_fixture_min_y(arm_type):
         # y=[-62.7,-32.7]. With the fixture modelled at its physical 5cm height
         # (not as the legacy 1m-tall exclusion wall), all required pickup IKs
         # succeed for both assemblies and 25cm remains free at the front edge.
-        return KUKA_TABLE_FRONT_Y + 25.0
+        # KUKA_FIXTURE_MIN_Y_NUDGE (planning/config.py) pulls the board toward
+        # the arms so a wider PART_GAP pack stays reachable.
+        from planning.config import KUKA_FIXTURE_MIN_Y_NUDGE
+        return KUKA_TABLE_FRONT_Y + 25.0 + KUKA_FIXTURE_MIN_Y_NUDGE
     else:
         raise NotImplementedError
 

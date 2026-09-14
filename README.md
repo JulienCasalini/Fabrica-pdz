@@ -143,6 +143,66 @@ Train a generalist policy for all assemblies:
 python train.py task=FabricaTaskAssemble
 ```
 
+#### Training from a specific planning run
+
+`prepare_isaac.sh` and `train.py` treat **each sub-directory name under
+`logs/EXP_NAME/` as the assembly name**, and that name must also exist as a mesh
+folder under `assets/fabrica/<name>/` (it keys both `fabrica_pairs.yaml` and
+`fabrica.yaml`). If your plan lives in a differently named subfolder (e.g. a run
+`logs/kuka_pdz8_cm_aruco/plumbers_block_new_3` for assembly `plumbers_block`),
+stage it under the assembly name first:
+
+```bash
+mkdir -p logs/kuka_pdz8_cm_isaac
+cp -r logs/kuka_pdz8_cm_aruco/plumbers_block_new_3 logs/kuka_pdz8_cm_isaac/plumbers_block
+# repeat for any other assemblies you want in the same batch
+
+bash ./learning/preprocessing/prepare_isaac.sh kuka_pdz8_cm_isaac
+```
+
+Each staged sub-dir must contain `precedence.pkl`, `grasps.pkl` and
+`tree_opt.pkl`. Preprocessing regenerates `fabrica_pairs.yaml` / `fabrica.yaml`
+from scratch for the given `EXP_NAME`, so keep one experiment dir per training
+batch. It writes the disassembly path the reward needs to
+`learning/isaacgymenvs/tasks/fabrica/data/plan_info/<assembly>.pkl`.
+
+Then train from `learning/isaacgymenvs` (the fixed-plug task, used for the paper
+and the real-robot experiments below, is what the `train_assembly_*.sh` /
+`eval_assembly_*.sh` helper scripts run):
+
+```bash
+python train.py task=FabricaFixPlugTaskAssemble task.env.assemblies=["plumbers_block"] \
+    experiment=cm_isaac_plumbers_block task.env.numEnvs=1024 max_iterations=1500 headless=True
+# equivalent helper: bash train_assembly_specialist.sh cm_isaac plumbers_block <gpu> <friction>
+```
+
+Checkpoints are written to `learning/isaacgymenvs/runs/<experiment>/nn/<experiment>.pth`.
+To evaluate one, add `test=True task.env.if_eval=True checkpoint=<path/to/.pth>`.
+
+Full example — train a policy from the plan
+`logs/kuka_pdz8_cm_aruco/plumbers_block_new_3` (assembly `plumbers_block`):
+
+```bash
+conda activate isaacgym
+
+# 1. stage the run under its assembly name
+mkdir -p logs/kuka_pdz8_cm_isaac
+cp -r logs/kuka_pdz8_cm_aruco/plumbers_block_new_3 logs/kuka_pdz8_cm_isaac/plumbers_block
+
+# 2. preprocess (assets, pair YAML, plan info, Franka URDFs)
+bash ./learning/preprocessing/prepare_isaac.sh kuka_pdz8_cm_isaac
+
+# 3. train (fixed-plug task, headless, 1024 envs)
+cd learning/isaacgymenvs
+python train.py task=FabricaFixPlugTaskAssemble task.env.assemblies=["plumbers_block"] \
+    experiment=cm_isaac_plumbers_block task.env.numEnvs=1024 max_iterations=1500 headless=True
+
+# 4. evaluate the resulting checkpoint
+python train.py task=FabricaFixPlugTaskAssemble task.env.assemblies=["plumbers_block"] \
+    task.env.numEnvs=1024 max_iterations=1 headless=True test=True task.env.if_eval=True \
+    checkpoint=runs/cm_isaac_plumbers_block/nn/cm_isaac_plumbers_block.pth
+```
+
 Note: The first time you run these examples, it may take a long time for Gym to generate signed distance field representations (SDFs) for the assets. However, these SDFs will then be cached (i.e., the next time you run the same examples, it will load the previously generated SDFs).
 
 Other useful command line arguments:
@@ -185,6 +245,24 @@ To render the assembly process after planning, we have two renderers: Blender an
 bash rendering/run_rendering_blender.sh EXP_NAME ASSEMBLY_NAME
 bash rendering/run_rendering_opengl.sh EXP_NAME ASSEMBLY_NAME
 ```
+
+Both wrappers take the same options. By default they render
+`logs/EXP_NAME/ASSEMBLY_NAME`, i.e. the run-dir basename must equal the assembly
+name. When the plan lives in a differently named subfolder, add `--run RUN_NAME`
+(→ `logs/EXP_NAME/RUN_NAME`) or `--log-dir PATH` for a fully explicit plan dir;
+`--assembly-dir PATH` and `--record-path PATH` override the asset and MP4 paths.
+Run `bash rendering/run_rendering_opengl.sh --help` for the full list.
+
+```bash
+# plan dir logs/kuka_pdz8_cm_aruco/plumbers_block_new_3, assembly plumbers_block
+bash rendering/run_rendering_opengl.sh kuka_pdz8_cm_aruco plumbers_block --run plumbers_block_new_3
+bash rendering/run_rendering_blender.sh kuka_pdz8_cm_aruco plumbers_block --run plumbers_block_new_3
+```
+
+To visualize a plan interactively instead of recording an MP4, add `--paused`:
+the OpenGL viewer opens paused on frame 0 (Space play/pause, left-drag orbit,
+Shift+left-drag pan, wheel zoom, `S`/`F` slower/faster, `V` prints the camera).
+`--paused` cannot be combined with `--headless`.
 
 To render in headless mode, add `--headless` argument to the command.
 

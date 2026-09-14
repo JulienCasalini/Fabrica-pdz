@@ -1,0 +1,59 @@
+{
+  "captured_utc": "2026-09-06T13:41:16.149241Z",
+  "source_topic": "/lbr_dual_arm/joint_states",
+  "plan": "plumbers_block_new_3",
+  "description": "Live-test INIT pose for fixture-relocation runs. On future live tests, move both arms to these joint targets FIRST, before any scan. hold = lbr_one = left/realsense_1 ; move = lbr_two = right/realsense_2.",
+  "joint_order": [
+    "A1",
+    "A2",
+    "A3",
+    "A4",
+    "A5",
+    "A6",
+    "A7"
+  ],
+  "lbr_one_left_hold_rad": [
+    0.7755658858538402,
+    0.6988502482692885,
+    -0.2196646706696132,
+    -1.3706741519385106,
+    0.07061460048861361,
+    1.0990362348263725,
+    1.96930296387253
+  ],
+  "lbr_two_right_move_rad": [
+    -0.4852486966322156,
+    0.5840851161403399,
+    0.020833556330749438,
+    -1.753706518135554,
+    0.013375545398156538,
+    0.805642095910578,
+    -0.4750589296247401
+  ],
+  "grippers_rad": {
+    "lbr_one_pdz_gripper_left_finger_joint": 0.0,
+    "lbr_one_pdz_gripper_right_finger_joint": 0.0,
+    "lbr_two_pdz_gripper_left_finger_joint": 0.0,
+    "lbr_two_pdz_gripper_right_finger_joint": 0.0
+  },
+  "raw_name_position": {
+    "lbr_one_pdz_gripper_left_finger_joint": 0.0,
+    "lbr_two_pdz_gripper_left_finger_joint": 0.0,
+    "lbr_two_A1": -0.4852486966322156,
+    "lbr_two_A2": 0.5840851161403399,
+    "lbr_two_A3": 0.020833556330749438,
+    "lbr_two_pdz_gripper_right_finger_joint": 0.0,
+    "lbr_one_A7": 1.96930296387253,
+    "lbr_two_A5": 0.013375545398156538,
+    "lbr_one_A6": 1.0990362348263725,
+    "lbr_one_A5": 0.07061460048861361,
+    "lbr_one_pdz_gripper_right_finger_joint": 0.0,
+    "lbr_one_A4": -1.3706741519385106,
+    "lbr_two_A6": 0.805642095910578,
+    "lbr_one_A2": 0.6988502482692885,
+    "lbr_one_A3": -0.2196646706696132,
+    "lbr_two_A4": -1.753706518135554,
+    "lbr_one_A1": 0.7755658858538402,
+    "lbr_two_A7": -0.4750589296247401
+  }
+}

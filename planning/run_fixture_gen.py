@@ -37,11 +37,14 @@ MOLD_EDGE_OFFSET_GRIPPER = [0.8, 0.8, 0.4] # offset from gripper edge to mold ed
 # in run_fixture_gen so the legacy path (run_kuka_pdz8_targets.sh) is byte-for-byte unchanged.
 MOLD_EDGE_OFFSET_GRIPPER_ARUCO = [1.2, 1.2, 2.5]
 PART_BOUNDARY_OFFSET = 0.2 # offset from part boundary to part edge
-PART_GAP = 2.0 # gap between parts (adjusted per gripper in run_fixture_gen). Kept at 2.0:
+PART_GAP = 3.0 # gap between parts (adjusted per gripper in run_fixture_gen). Kept at 2.0:
                # the KUKA/PDZ plumbers_block fixture must stay within FIXTURE_MAX_FOOTPRINT
                # and a wider gap rounds the packed board past the 25 x 20 cm cap.
-MAX_BIN_SIZE_SINGLE = [8 * DX, 10 * DX] # maximum size of bin for rect pack (one print)
-MAX_BIN_SIZE_DOUBLE = [8 * DX, 20 * DX] # maximum size of bin for rect pack (two prints)
+MAX_BIN_SIZE_SINGLE = [12 * DX, 10 * DX] # maximum size of bin for rect pack (one print). X
+                                          # matches MAX_BIN_SIZE_BLOCKING / the 30 cm KUKA
+                                          # fixture cap so the packer can trade Y depth for X
+                                          # width instead of being forced into a tall layout.
+MAX_BIN_SIZE_DOUBLE = [12 * DX, 20 * DX] # maximum size of bin for rect pack (two prints)
 MAX_BIN_SIZE_BLOCKING = [12 * DX, 20 * DX] # maximum size of bin for rect pack (blocking collision check)
 DELTA_BIN_SIZE = 1 * DX # delta size of bin for rect pack
 DELTA_BUFFER_SIZE = 2.0 # delta size of buffer for part-gripper collision
@@ -56,9 +59,11 @@ FIXTURE_MAX_FOOTPRINT = np.array([25.0, 20.0])
 SCREW_PITCH = 5.0            # hole-to-hole grid spacing, cm
 SCREW_HOLE_DIAMETER = 0.8    # plain through-bore, cm (8 mm)
 HOLE_EDGE_INSET = 1.1        # keep a drilled hole centre this far in from the slab edge, cm
-HOLE_ISLAND_CLR = 1.0        # ... and this far from a carved pocket, cm
+HOLE_ISLAND_CLR = 0.5        # ... and this far from a carved pocket, cm (5 mm clear of the
+                             # 8 mm bore's rim -> 9 mm centre-to-pocket; M16-head screws)
 HOLE_MARKER_CLR = 0.7        # ... and this far from an ArUco marker tile, cm
-MARKERS_MIN = 3              # regeneration fails if fewer ArUco markers than this are placed
+MARKERS_MIN = 2              # regeneration fails if fewer ArUco markers than this are placed
+MARKERS_MAX = 6             # fixture_markers caps placement here; kept for the sanity check below
 
 
 def generate_individual_pose_info(part_cfg_final, sequence, grasps_sequence):
@@ -414,9 +419,15 @@ def slab_hole_corners(fixture_mesh):
 
 
 def plan_slab_screw_holes(fixture_mesh, markers_meta, slab_top_z):
-    """SCREW_PITCH-grid hole centres in the solid bottom slab, kept HOLE_EDGE_INSET from the
-    slab edge, HOLE_ISLAND_CLR from any carved pocket and HOLE_MARKER_CLR from any ArUco tile.
-    The four outer points (corners) are forced in; the rest are opportunistic."""
+    """Mounting-hole centres in the solid bottom slab, taken **only from the rim** of the
+    SCREW_PITCH lattice - its outer ring (x at the first/last column, or y at the first/last
+    row), never the interior grid points. Clamping load belongs at the slab edge; interior
+    bolts mostly fought the mold pockets and ArUco tiles for space and rarely cleared.
+
+    Each kept centre is HOLE_EDGE_INSET from the slab edge, HOLE_ISLAND_CLR from any carved
+    pocket and HOLE_MARKER_CLR from any ArUco tile *including its printed white border*
+    (``white_footprint_cm``). The four lattice corners are forced in; the rest of the ring is
+    opportunistic."""
     from shapely.geometry import box as _box, Point
     from shapely.ops import unary_union
 
@@ -427,30 +438,39 @@ def plan_slab_screw_holes(fixture_mesh, markers_meta, slab_top_z):
     free = slab.buffer(-HOLE_EDGE_INSET)
     if island is not None:
         free = free.difference(island.buffer(HOLE_ISLAND_CLR))
-    tiles = [_box(min(c[0] for c in mk['corners_cm']), min(c[1] for c in mk['corners_cm']),
-                  max(c[0] for c in mk['corners_cm']), max(c[1] for c in mk['corners_cm']))
-             for mk in (markers_meta or {}).get('markers', [])]
+    tiles = []
+    for mk in (markers_meta or {}).get('markers', []):
+        c = mk.get('white_footprint_cm') or mk['corners_cm']
+        tiles.append(_box(min(p[0] for p in c), min(p[1] for p in c),
+                          max(p[0] for p in c), max(p[1] for p in c)))
     if tiles:
         free = free.difference(unary_union(tiles).buffer(HOLE_MARKER_CLR))
 
     xs, ys = _slab_hole_lattice(fixture_mesh.bounds)
     corners = {(xs[0], ys[0]), (xs[-1], ys[0]), (xs[0], ys[-1]), (xs[-1], ys[-1])}
+    rim = [(x, y) for x in xs for y in ys
+           if x in (xs[0], xs[-1]) or y in (ys[0], ys[-1])]
     r = SCREW_HOLE_DIAMETER / 2.0
     keep = []
-    for x in xs:
-        for y in ys:
-            if (x, y) in corners or free.contains(Point(x, y).buffer(r)):
-                keep.append((x, y))
+    for x, y in rim:
+        if (x, y) in corners or free.contains(Point(x, y).buffer(r)):
+            keep.append((x, y))
     return keep
 
 
-def drill_slab_screw_holes(fixture_mesh, body_mesh, centers, verbose=True):
-    """Drill plain SCREW_HOLE_DIAMETER through-bores at ``centers`` into both meshes (identical
-    -> the body + markers volume split is preserved). Envelope unchanged."""
+def drill_slab_screw_holes(fixture_mesh, body_mesh, centers, inlay_meshes=(), verbose=True):
+    """Drill plain SCREW_HOLE_DIAMETER through-bores at ``centers`` into the fixture, the body
+    **and every inlay mesh** (white / black). Drilling the inlays too keeps the
+    body + white + black volume split exact even when a forced clamp-corner hole grazes a
+    marker pocket on a very tight board. Envelope unchanged.
+
+    Returns ``(fixture_out, body_out, inlay_outs)`` where ``inlay_outs`` is a list aligned
+    with ``inlay_meshes``."""
+    inlay_meshes = list(inlay_meshes)
     if not centers:
         if verbose:
-            print('[slab_screws] no grid point cleared the pockets / markers')
-        return fixture_mesh, body_mesh
+            print('[slab_screws] no rim point cleared the pockets / markers')
+        return fixture_mesh, body_mesh, inlay_meshes
     holes = []
     for x, y in centers:
         h = generate_through_hole(SCREW_HOLE_DIAMETER)
@@ -464,10 +484,11 @@ def drill_slab_screw_holes(fixture_mesh, body_mesh, centers, verbose=True):
 
     fixture_out = _drill(fixture_mesh)
     body_out = fixture_out if body_mesh is fixture_mesh else _drill(body_mesh)
+    inlay_outs = [_drill(m) for m in inlay_meshes]
     if verbose:
-        print(f'[slab_screws] {len(centers)} plain {SCREW_HOLE_DIAMETER * 10:.0f} mm holes @ '
-              f'{SCREW_PITCH:g} cm grid: {[(round(x, 1), round(y, 1)) for x, y in centers]}')
-    return fixture_out, body_out
+        print(f'[slab_screws] {len(centers)} plain {SCREW_HOLE_DIAMETER * 10:.0f} mm rim holes @ '
+              f'{SCREW_PITCH:g} cm lattice: {[(round(x, 1), round(y, 1)) for x, y in centers]}')
+    return fixture_out, body_out, inlay_outs
 
 
 def widen_fixture_rim_for_markers(fixture_mesh, target_x, slab_top_z, verbose=True):
@@ -590,7 +611,7 @@ def run_fixture_gen(assembly_dir, log_dir, optimized, seed, render=False, marker
     for part_id, part_mesh in part_meshes_pickup.items():
         part_mesh.apply_translation(part_translation)
 
-    body_mesh, markers_mesh, markers_meta = fixture_mesh, None, None
+    body_mesh, white_mesh, black_mesh, markers_meta = fixture_mesh, None, None, None
     if markers == 'none':
         # legacy path (used by run_kuka_pdz8_targets.sh for both assemblies): 4 countersunk
         # corner pads, no ArUco board, no footprint cap. Unchanged from before this feature.
@@ -615,7 +636,7 @@ def run_fixture_gen(assembly_dir, log_dir, optimized, seed, render=False, marker
         pickup_before = json.dumps(pose_pickup, sort_keys=True)
         bounds_before = fixture_mesh.bounds.copy()
         screw_corner_keepouts = slab_hole_corners(fixture_mesh)
-        fixture_mesh, body_mesh, markers_mesh, markers_meta = add_aruco_markers_to_fixture(
+        fixture_mesh, body_mesh, white_mesh, black_mesh, markers_meta = add_aruco_markers_to_fixture(
             fixture_mesh, min_fixture_y, BOTTOM_THICKNESS,
             screw_keepout_centers=screw_corner_keepouts)
         assert json.dumps(pose_pickup, sort_keys=True) == pickup_before, 'markers mutated pickup poses'
@@ -627,15 +648,19 @@ def run_fixture_gen(assembly_dir, log_dir, optimized, seed, render=False, marker
                 f'{markers_meta.get("status")}); need >= {MARKERS_MIN}. The leftover slab '
                 f'perimeter is too small - relax the footprint cap or the part/gripper spacing.'
             )
+        assert n_markers <= MARKERS_MAX, f'expected <= {MARKERS_MAX} markers, got {n_markers}'
         if markers_meta.get('status') == 'markers_small':
             print(f'[run_fixture_gen] WARNING: {n_markers} ArUco markers placed but marker side '
                   f'{markers_meta["marker_size_cm"]:.2f} cm is below the 2.0 cm nominal (tight strip).')
 
-        # plain 8 mm mounting-screw holes on a 5 cm grid, drilled into the solid slab
+        # plain 8 mm mounting-screw holes on the 5 cm lattice, drilled only around the slab
+        # rim. Drilled into the inlay meshes too so the 3-way split stays exact if a forced
+        # clamp corner grazes a marker pocket on a tight board.
         screw_centers = plan_slab_screw_holes(fixture_mesh, markers_meta, BOTTOM_THICKNESS)
-        fixture_mesh, body_mesh = drill_slab_screw_holes(fixture_mesh, body_mesh, screw_centers)
-        assert abs((body_mesh.volume + markers_mesh.volume) - fixture_mesh.volume) < 1e-2, \
-            'slab screw holes broke the body + markers volume split'
+        fixture_mesh, body_mesh, (white_mesh, black_mesh) = drill_slab_screw_holes(
+            fixture_mesh, body_mesh, screw_centers, inlay_meshes=(white_mesh, black_mesh))
+        assert abs((body_mesh.volume + white_mesh.volume + black_mesh.volume) - fixture_mesh.volume) < 1e-2, \
+            'slab screw holes broke the body + white + black volume split'
 
     fixture_limit = get_fixture_blocking_size(arm_type)
     if np.any(fixture_mesh.extents[:2] > fixture_limit + 1e-6):
@@ -672,16 +697,21 @@ def run_fixture_gen(assembly_dir, log_dir, optimized, seed, render=False, marker
     if markers_meta is not None:
         with open(os.path.join(fixture_dir, 'markers.json'), 'w') as fp:
             json.dump(markers_meta, fp, indent=2)
-    if markers_mesh is not None:
-        body_mm = body_mesh.copy();  body_mm.apply_scale(10.0)   # cm -> mm for the slicer
-        mk_mm = markers_mesh.copy(); mk_mm.apply_scale(10.0)
+    if black_mesh is not None:
+        body_mm  = body_mesh.copy();  body_mm.apply_scale(10.0)    # cm -> mm for the slicer
+        white_mm = white_mesh.copy(); white_mm.apply_scale(10.0)
+        black_mm = black_mesh.copy(); black_mm.apply_scale(10.0)
         body_mm.export(os.path.join(fixture_dir, 'fixture_body.stl'))
-        mk_mm.export(os.path.join(fixture_dir, 'fixture_markers.stl'))
-        try:  # single file, two coloured objects; optional (needs a 3mf writer)
-            b, m = body_mm.copy(), mk_mm.copy()
-            b.visual.face_colors = [210, 210, 210, 255]
-            m.visual.face_colors = [15, 15, 15, 255]
-            trimesh.Scene({'fixture_body': b, 'fixture_markers': m}).export(
+        white_mm.export(os.path.join(fixture_dir, 'fixture_markers_white.stl'))
+        black_mm.export(os.path.join(fixture_dir, 'fixture_markers_black.stl'))
+        try:  # single file, three coloured objects; optional (needs a 3mf writer)
+            b, w, m = body_mm.copy(), white_mm.copy(), black_mm.copy()
+            b.visual.face_colors = [120, 130, 140, 255]   # base skeleton - print any colour
+            w.visual.face_colors = [245, 245, 245, 255]   # white border + white code modules
+            m.visual.face_colors = [15, 15, 15, 255]      # black marker fill (border + modules)
+            trimesh.Scene({'fixture_body': b,
+                           'fixture_markers_white': w,
+                           'fixture_markers_black': m}).export(
                 os.path.join(fixture_dir, 'fixture.3mf'))
         except Exception as e:
             print(f'[run_fixture_gen] 3mf export skipped: {e}')
@@ -707,9 +737,10 @@ if __name__ == '__main__':
                         help="'none' (default): legacy single-material fixture with 4 "
                              "countersunk corner pads (what run_kuka_pdz8_targets.sh uses). "
                              "'aruco': ArUco pickup fixture - widen the rim up to "
-                             "--marker-max-footprint, inlay a flush multi-material ArUco board, "
-                             "drill an 8 mm / 5 cm mounting grid, and emit markers.json + the "
-                             "body/markers STL pair.")
+                             "--marker-max-footprint, inlay a flush 3-material ArUco board "
+                             "(base skeleton + white border/code + black fill), drill 8 mm "
+                             "mounting holes around the slab rim on the 5 cm grid, and emit "
+                             "markers.json + the body / white / black STL trio.")
     parser.add_argument('--marker-max-footprint', type=float, nargs=2, metavar=('W', 'H'),
                         default=[25.0, 20.0],
                         help="--markers aruco only: hard cap (cm) for the widened ArUco fixture "

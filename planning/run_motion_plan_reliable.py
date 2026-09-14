@@ -35,7 +35,8 @@ def _write_attempts(log_dir, attempts):
         json.dump(stats, fp)
 
 
-def run_reliable(assembly_dir, log_dir, optimized, seeds, verbose=False):
+def run_reliable(assembly_dir, log_dir, optimized, seeds, verbose=False, optimize_singularity=None,
+                 repair_transport=None):
     attempts = []
     with tempfile.TemporaryDirectory(prefix="fabrica_motion_backup_") as backup_dir:
         backed_up = []
@@ -51,7 +52,9 @@ def run_reliable(assembly_dir, log_dir, optimized, seeds, verbose=False):
             t_start = time()
             try:
                 run_motion_plan(
-                    assembly_dir, log_dir, optimized, seed, verbose=verbose
+                    assembly_dir, log_dir, optimized, seed, verbose=verbose,
+                    optimize_singularity=optimize_singularity,
+                    repair_transport=repair_transport,
                 )
                 report = validate(assembly_dir, log_dir, verbose=verbose)
                 if not report["success"]:
@@ -96,12 +99,25 @@ def main():
     parser.add_argument("--optimized", action="store_true")
     parser.add_argument("--seeds", default="0,1,2,3,4")
     parser.add_argument("--verbose", action="store_true")
+    parser.add_argument(
+        "--optimize-singularity", choices=["auto", "on", "off"], default="auto",
+        help="transport singularity recovery: auto follows config.STOMP_ENABLED",
+    )
+    parser.add_argument(
+        "--repair-transport", choices=["auto", "on", "off"], default="auto",
+        help="transport trajectory repair (branch reconcile + inflation replan): "
+             "auto follows config.TRANSPORT_REPAIR_ENABLED",
+    )
     args = parser.parse_args()
     seeds = [int(value) for value in args.seeds.split(",") if value.strip()]
     if not seeds:
         parser.error("--seeds must contain at least one integer")
+    optimize_singularity = {"auto": None, "on": True, "off": False}[args.optimize_singularity]
+    repair_transport = {"auto": None, "on": True, "off": False}[args.repair_transport]
     if not run_reliable(
-        args.assembly_dir, args.log_dir, args.optimized, seeds, args.verbose
+        args.assembly_dir, args.log_dir, args.optimized, seeds, args.verbose,
+        optimize_singularity=optimize_singularity,
+        repair_transport=repair_transport,
     ):
         raise SystemExit(1)
 

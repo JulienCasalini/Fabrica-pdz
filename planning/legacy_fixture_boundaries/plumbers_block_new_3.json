@@ -1,0 +1,257 @@
+{
+  "schema_version": 1,
+  "kind": "legacy_pickup_boundaries",
+  "plan_name": "plumbers_block_new_3",
+  "motion_sha256": "b4967517e7abd33a0bae8f0c09a60229abf0e1ddb4a7128784f85c5f766abd12",
+  "arm_type": "kuka",
+  "detection": {
+    "minimum_clearance_cm": 3.0,
+    "lateral_tolerance_cm": 0.03,
+    "orientation_tolerance_deg": 0.1,
+    "monotonic_tolerance_cm": 0.02,
+    "synthetic_hover_clearance_cm": 5.0
+  },
+  "pickups": [
+    {
+      "actor": "hold",
+      "part_id": "2",
+      "approach_motion_index": 5,
+      "grasp_waypoint_index": 309,
+      "close_motion_index": 6,
+      "lift_motion_index": 7,
+      "lift_start_waypoint_index": 0,
+      "grasp_position_cm": [
+        -1.7124334046779517,
+        -55.084642189664116,
+        25.00987845258596
+      ],
+      "retract_axis_world": [
+        -2.0485813364282785e-16,
+        -1.8273413755195335e-16,
+        1.0
+      ],
+      "retract_axis_tilt_from_world_z_deg": 0.0,
+      "descent_detected": true,
+      "hover_waypoint_index": 235,
+      "hover_position_cm": [
+        -1.6983889807820312,
+        -55.075037798133515,
+        31.507045180611705
+      ],
+      "descent_clearance_cm": 6.497166728025746,
+      "descent_lateral_error_cm": 0.01701441092842912,
+      "descent_orientation_error_deg": 0.013820265564994562,
+      "lift_hover_waypoint_index": 91,
+      "lift_hover_position_cm": [
+        -1.6865706831864598,
+        -55.071913490654836,
+        32.56161525462911
+      ],
+      "lift_clearance_cm": 7.551736802043152,
+      "lift_lateral_error_cm": 0.0288253385308037,
+      "lift_orientation_error_deg": 0.07667387371033345
+    },
+    {
+      "actor": "move",
+      "part_id": "3",
+      "approach_motion_index": 9,
+      "grasp_waypoint_index": 333,
+      "close_motion_index": 10,
+      "lift_motion_index": 11,
+      "lift_start_waypoint_index": 0,
+      "grasp_position_cm": [
+        -1.8558081194503968,
+        -48.08464218966506,
+        18.770965281303276
+      ],
+      "retract_axis_world": [
+        -8.124022997648538e-12,
+        -1.039304918889092e-11,
+        1.0
+      ],
+      "retract_axis_tilt_from_world_z_deg": 0.0,
+      "descent_detected": true,
+      "hover_waypoint_index": 272,
+      "hover_position_cm": [
+        -1.8558081194893592,
+        -48.08464218971604,
+        23.77096528130601
+      ],
+      "descent_clearance_cm": 5.000000000002736,
+      "descent_lateral_error_cm": 1.927674110724718e-12,
+      "descent_orientation_error_deg": 0.0,
+      "lift_hover_waypoint_index": 95,
+      "lift_hover_position_cm": [
+        -1.857981654746427,
+        -48.09417247803186,
+        25.774419297394246
+      ],
+      "lift_clearance_cm": 7.003454016091086,
+      "lift_lateral_error_cm": 0.0097750012993705,
+      "lift_orientation_error_deg": 0.04491616093254581
+    },
+    {
+      "actor": "move",
+      "part_id": "1",
+      "approach_motion_index": 15,
+      "grasp_waypoint_index": 165,
+      "close_motion_index": 17,
+      "lift_motion_index": 18,
+      "lift_start_waypoint_index": 0,
+      "grasp_position_cm": [
+        4.178232057650758,
+        -34.56385005653328,
+        20.5906220001902
+      ],
+      "retract_axis_world": [
+        -1.0986100577255567e-13,
+        1.540590248582643e-14,
+        1.0
+      ],
+      "retract_axis_tilt_from_world_z_deg": 0.0,
+      "descent_detected": false,
+      "hover_waypoint_index": null,
+      "hover_position_cm": null,
+      "descent_clearance_cm": 0.010384758983622172,
+      "descent_lateral_error_cm": 0.027857479704039657,
+      "descent_orientation_error_deg": 0.04967245906607806,
+      "lift_hover_waypoint_index": 100,
+      "lift_hover_position_cm": [
+        4.151182115423293,
+        -34.56686805434985,
+        28.10725742708049
+      ],
+      "lift_clearance_cm": 7.516635426890292,
+      "lift_lateral_error_cm": 0.02721778251963297,
+      "lift_orientation_error_deg": 0.06540155589689071,
+      "required_action": "synthesize_hover_and_replan_approach",
+      "suggested_hover_pose_cm": [
+        [
+          -1.0,
+          -2.68576669784663e-15,
+          1.0986100577255567e-13,
+          4.178232057650209
+        ],
+        [
+          -2.5552057679252098e-15,
+          1.0,
+          -1.540590248582643e-14,
+          -34.563850056533205
+        ],
+        [
+          -1.0989264047043983e-13,
+          -1.539545998063835e-14,
+          -1.0,
+          25.5906220001902
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ]
+    },
+    {
+      "actor": "move",
+      "part_id": "0",
+      "approach_motion_index": 23,
+      "grasp_waypoint_index": 259,
+      "close_motion_index": 24,
+      "lift_motion_index": 25,
+      "lift_start_waypoint_index": 0,
+      "grasp_position_cm": [
+        0.9301800893932252,
+        -40.94849618966414,
+        21.63457819591291
+      ],
+      "retract_axis_world": [
+        -2.2705058979209946e-16,
+        4.967272360510094e-16,
+        1.0
+      ],
+      "retract_axis_tilt_from_world_z_deg": 0.0,
+      "descent_detected": true,
+      "hover_waypoint_index": 189,
+      "hover_position_cm": [
+        0.925295827768037,
+        -40.94953587149293,
+        25.642581287415677
+      ],
+      "descent_clearance_cm": 4.0080030915027685,
+      "descent_lateral_error_cm": 0.00499369101250655,
+      "descent_orientation_error_deg": 0.06586155633280678,
+      "lift_hover_waypoint_index": 96,
+      "lift_hover_position_cm": [
+        0.9322400808809765,
+        -40.95328397298625,
+        28.64282724800421
+      ],
+      "lift_clearance_cm": 7.008249052091301,
+      "lift_lateral_error_cm": 0.005212142944039715,
+      "lift_orientation_error_deg": 0.07005898807342811
+    },
+    {
+      "actor": "move",
+      "part_id": "4",
+      "approach_motion_index": 32,
+      "grasp_waypoint_index": 295,
+      "close_motion_index": 34,
+      "lift_motion_index": 35,
+      "lift_start_waypoint_index": 0,
+      "grasp_position_cm": [
+        -5.887002811130543,
+        -34.56385255424809,
+        20.061956747271726
+      ],
+      "retract_axis_world": [
+        -1.4793355806052395e-12,
+        -4.898650469580802e-13,
+        1.0
+      ],
+      "retract_axis_tilt_from_world_z_deg": 0.0,
+      "descent_detected": false,
+      "hover_waypoint_index": null,
+      "hover_position_cm": null,
+      "descent_clearance_cm": 0.016883812437874776,
+      "descent_lateral_error_cm": 0.01068349705187938,
+      "descent_orientation_error_deg": 0.07066498751119199,
+      "lift_hover_waypoint_index": 101,
+      "lift_hover_position_cm": [
+        -5.891772015494673,
+        -34.571276092183304,
+        27.560276130631674
+      ],
+      "lift_clearance_cm": 7.498319383359959,
+      "lift_lateral_error_cm": 0.008823504155492833,
+      "lift_orientation_error_deg": 0.0431998638417798,
+      "required_action": "synthesize_hover_and_replan_approach",
+      "suggested_hover_pose_cm": [
+        [
+          -1.0,
+          1.450489536245229e-14,
+          1.4793355806052395e-12,
+          -5.88700281113794
+        ],
+        [
+          1.446780552358892e-14,
+          1.0,
+          4.898650469580802e-13,
+          -34.563852554250545
+        ],
+        [
+          -1.47924110676572e-12,
+          4.897852250482258e-13,
+          -1.0,
+          25.061956747271726
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ]
+    }
+  ]
+}

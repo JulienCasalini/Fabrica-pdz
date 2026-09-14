@@ -7,6 +7,8 @@ import yaml
 project_base_dir = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
 sys.path.append(project_base_dir)
 
+from learning.preprocessing._nx_compat import compat_pickle_load
+
 
 def prepare_isaac_pair_yaml(log_dir, yaml_path):
 
@@ -23,12 +25,12 @@ def prepare_isaac_pair_yaml(log_dir, yaml_path):
         if not os.path.exists(precedence_path):
             print(f'[prepare_isaac_pair_yaml] {precedence_path} not found')
             return
-        with open(precedence_path, 'rb') as fp:
-            G_preced = pickle.load(fp)
+        G_preced = compat_pickle_load(precedence_path)
 
         for ei, edge in enumerate(G_preced.edges):
             pair_info[subdir_name][ei] = {'plug': edge[1], 'socket': edge[0]}
 
+    os.makedirs(os.path.dirname(yaml_path), exist_ok=True)
     with open(yaml_path, 'w') as fp:
         yaml.dump(pair_info, fp)
 

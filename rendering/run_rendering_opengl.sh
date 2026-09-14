@@ -1,30 +1,109 @@
 #!/bin/bash
+#
+# Replay one motion plan in the OpenGL viewer (records an MP4 by default).
+#
+# Usage:
+#   run_rendering_opengl.sh <log-root> <assembly> [<assembly-subdir>] [options]
+#
+# Positional:
+#   log-root         directory under logs/           (e.g. kuka_pdz8_cm_aruco)
+#   assembly         assembly name under assets/<assembly-subdir>/ (e.g. plumbers_block)
+#   assembly-subdir  optional, default 'fabrica'  -> assets/<assembly-subdir>/<assembly>
+#
+# By default the plan dir is  logs/<log-root>/<assembly>  -- i.e. the run-dir
+# basename has to equal the assembly name. Override that with either:
+#
+#   --run NAME           run-dir basename under logs/<log-root>/  (default: <assembly>)
+#                        -> logs/<log-root>/<NAME>
+#   --log-dir PATH       fully explicit plan dir (wins over --run / positionals)
+#
+# Other options:
+#   --assembly-dir PATH  fully explicit assembly dir (wins over assets/<subdir>/<assembly>)
+#   --record-path PATH   MP4 output path (default: records/opengl/<log-root>/<run>.mp4);
+#                        ignored in --paused mode
+#   --frame-stride N     forwarded to the renderer (or export RENDER_FRAME_STRIDE)
+#   --slowdown N         MP4 plays back N x slower (default 4; or export
+#                        RENDER_SLOWDOWN). Ignored in --paused mode.
+#   --paused             open the interactive viewer paused on frame 0, no MP4
+#                        (Space play/pause, S/F slower/faster); not with --headless
+#   --headless           render through an auto-selected Xvfb display
+#
+# Examples:
+#   run_rendering_opengl.sh kuka_pdz8_cm_aruco plumbers_block
+#   run_rendering_opengl.sh kuka_pdz8_cm_aruco plumbers_block --run plumbers_block_new_3 --paused
+#   run_rendering_opengl.sh kuka_pdz8_cm_aruco cooling_manifold --log-dir logs/scratch/cm_try7 --slowdown 1
+
+set -eu
 
 HEADLESS=false
 PAUSE_AT_START=false
+RUN=""
+LOG_DIR=""
+ASSEMBLY_DIR_OVERRIDE=""
+RECORD_PATH=""
+FRAME_STRIDE="${RENDER_FRAME_STRIDE:-1}"
+SLOWDOWN="${RENDER_SLOWDOWN:-4}"
 POSITIONAL=()
-for arg in "$@"; do
-    if [ "$arg" == "--headless" ] || [ "$arg" == "headless" ]; then
-        HEADLESS=true
-    elif [ "$arg" == "--paused" ] || [ "$arg" == "--pause-at-start" ]; then
-        PAUSE_AT_START=true
-    else
-        POSITIONAL+=("$arg")
-    fi
+
+usage() {
+    sed -n '2,34p' "$0" | sed 's/^#\{0,1\} \{0,1\}//'
+}
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --headless|headless)        HEADLESS=true; shift ;;
+        --paused|--pause-at-start)   PAUSE_AT_START=true; shift ;;
+        --run)                       RUN="$2"; shift 2 ;;
+        --run=*)                     RUN="${1#*=}"; shift ;;
+        --log-dir)                   LOG_DIR="$2"; shift 2 ;;
+        --log-dir=*)                 LOG_DIR="${1#*=}"; shift ;;
+        --assembly-dir)              ASSEMBLY_DIR_OVERRIDE="$2"; shift 2 ;;
+        --assembly-dir=*)            ASSEMBLY_DIR_OVERRIDE="${1#*=}"; shift ;;
+        --record-path)               RECORD_PATH="$2"; shift 2 ;;
+        --record-path=*)             RECORD_PATH="${1#*=}"; shift ;;
+        --frame-stride)              FRAME_STRIDE="$2"; shift 2 ;;
+        --frame-stride=*)            FRAME_STRIDE="${1#*=}"; shift ;;
+        --slowdown)                  SLOWDOWN="$2"; shift 2 ;;
+        --slowdown=*)                SLOWDOWN="${1#*=}"; shift ;;
+        -h|--help)                   usage; exit 0 ;;
+        --*)                         echo "unknown option: $1" >&2; usage >&2; exit 2 ;;
+        *)                           POSITIONAL+=("$1"); shift ;;
+    esac
 done
 
-EXP_NAME=${POSITIONAL[0]}
-ASSEMBLY=${POSITIONAL[1]}
-ASSEMBLY_DIR=${POSITIONAL[2]:-fabrica}
-RENDER_FRAME_STRIDE=${RENDER_FRAME_STRIDE:-1}
+EXP_NAME="${POSITIONAL[0]:-}"
+ASSEMBLY="${POSITIONAL[1]:-}"
+ASSEMBLY_SUBDIR="${POSITIONAL[2]:-fabrica}"
+
+if [ -z "$EXP_NAME" ] || [ -z "$ASSEMBLY" ]; then
+    echo "error: <log-root> and <assembly> are required" >&2
+    usage >&2
+    exit 2
+fi
+
+RUN="${RUN:-$ASSEMBLY}"
+[ -n "$LOG_DIR" ]      || LOG_DIR="logs/$EXP_NAME/$RUN"
+ASSEMBLY_DIR="${ASSEMBLY_DIR_OVERRIDE:-assets/$ASSEMBLY_SUBDIR/$ASSEMBLY}"
+[ -n "$RECORD_PATH" ] || RECORD_PATH="records/opengl/$EXP_NAME/$(basename "$LOG_DIR").mp4"
+
+if [ ! -d "$LOG_DIR" ]; then
+    echo "error: plan dir not found: $LOG_DIR" >&2
+    exit 2
+fi
+if [ ! -d "$ASSEMBLY_DIR" ]; then
+    echo "error: assembly dir not found: $ASSEMBLY_DIR" >&2
+    exit 2
+fi
+
+COMMON=(--assembly-dir "$ASSEMBLY_DIR" --log-dir "$LOG_DIR" --frame-stride "$FRAME_STRIDE")
 
 if [ "$PAUSE_AT_START" == true ] && [ "$HEADLESS" == true ]; then
     echo "Paused interactive rendering cannot be combined with --headless." >&2
     exit 2
 elif [ "$PAUSE_AT_START" == true ]; then
-    python rendering/render_motion_plan.py --assembly-dir assets/$ASSEMBLY_DIR/$ASSEMBLY --log-dir logs/$EXP_NAME/$ASSEMBLY --frame-stride "$RENDER_FRAME_STRIDE" --pause-at-start
+    python rendering/render_motion_plan.py "${COMMON[@]}" --pause-at-start
 elif [ "$HEADLESS" == true ]; then
-    xvfb-run -a -s "-screen 0 1920x1080x24" python rendering/render_motion_plan.py --assembly-dir assets/$ASSEMBLY_DIR/$ASSEMBLY --log-dir logs/$EXP_NAME/$ASSEMBLY --record-path records/opengl/$EXP_NAME/${ASSEMBLY}.mp4 --frame-stride "$RENDER_FRAME_STRIDE"
+    xvfb-run -a -s "-screen 0 1920x1080x24" python rendering/render_motion_plan.py "${COMMON[@]}" --record-path "$RECORD_PATH" --slowdown "$SLOWDOWN"
 else
-    python rendering/render_motion_plan.py --assembly-dir assets/$ASSEMBLY_DIR/$ASSEMBLY --log-dir logs/$EXP_NAME/$ASSEMBLY --record-path records/opengl/$EXP_NAME/${ASSEMBLY}.mp4 --frame-stride "$RENDER_FRAME_STRIDE"
+    python rendering/render_motion_plan.py "${COMMON[@]}" --record-path "$RECORD_PATH" --slowdown "$SLOWDOWN"
 fi

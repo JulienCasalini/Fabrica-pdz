@@ -45,6 +45,44 @@ A complete result must include:
 
 ## Work log
 
+### 2026-09-03 — STOMP transport singularity recovery (rev 3, implemented)
+
+Implemented `docs/stomp_transport_optimization_plan.md`. Post-processes only the
+near-singular free-space **transport** segments between their fixed, retract-
+adjusted endpoints: a near-singular gate (`min inv_condition <
+STOMP_NEAR_SINGULAR_KAPPA`) -> singularity-aware `rrt_connect` + `smooth_path`
+re-plan (near-singular set as an obstacle) -> STOMP polish -> acceptance
+(collision-free under the unmodified `collision_fn`, strictly higher `min
+sigma_min`, `<= STOMP_LEN_TOL` longer, else the seed verbatim).
+
+- New: `planning/robot/manipulability.py` (pinocchio metric), `planning/path/stomp.py`
+  (pure-NumPy STOMP), `planning/config.py` `STOMP_*` block, `planning/tests/`
+  (`test_manipulability.py`, `test_stomp.py`, `test_recover_transport.py` — all pass).
+- `ArmMotionPlanner.recover_transport_path` + `_global_rng_frozen`;
+  `optimize_singularity` kwarg through `plan_path_with_grasp` / `plan_path`
+  (default off; `plan_path_switch` never opts in). `run_motion_plan.py` gains
+  `--optimize-singularity {auto,on,off}` + `stats.json['transport_recovery']`;
+  `run_motion_plan_reliable.py` threads the flag through.
+- Dependency: pip `pin==4.1.0` (cmeel wheel). NOT conda-forge pinocchio. Its
+  install transiently upgrades numpy -> re-pin `numpy==1.26.4` after.
+- Seed-0: `off` reproduces the prior `motion.pkl` byte-for-byte; `on` changes
+  only the one flagged segment (73/74 entries byte-identical), still validates.
+- Regression sweep (both assemblies × seeds 0–4, recovery ON): **10/10 pass
+  dense validation**. 7 genuine deep dips recovered (`cooling_manifold` cid
+  19/55, `plumbers_block` cid 31) — `min inv_cond` 0.0001–0.017 -> 0.12–0.17,
+  all much shorter. STOMP polish does contribute once run on a re-plan
+  (`cooling_manifold` s1–s4 accepted `stomp`).
+- Tuning applied: gate now also requires a real `sigma_min` collapse
+  (`seed_min_sigma_min < STOMP_SIGMA_TARGET`), else `skip_reason =
+  "no_sigma_collapse"`. Kills ~140 s/plan of no-op STOMP on `plumbers_block`
+  cid 5/7/10 (low inv-cond but `sigma_min` ~0.08, endpoint-limited). Confirmed:
+  still 10/10 validating, `plumbers_block` recovery wall 140–190 s -> ~1 s
+  (or ~48 s when cid 31 genuinely dips).
+- Determinism: non-flagged segments bit-identical across `off` + two `on` runs;
+  the recovered segment varies ~1% in sample count (RRT wall-clock
+  non-determinism) but is functionally identical (same stage, same `sigma_min`
+  gain to 4 dp).
+
 ### 2026-08-20
 
 - Confirmed success criteria and allowed optimization variables with the user.
@@ -92,6 +130,8 @@ A complete result must include:
 - Fixed the execution order at holder changes: after each insertion the mover
   now releases and parks before the holder changes grasp. The former order
   created real PDZ-to-PDZ collisions with the mover left at the insertion pose.
+  (The park target was the full rest pose; the 2026-09-03 entry replaces it with
+  a hover pose over the pickup fixture.)
 - Corrected switch jaw ordering. Larger `open_ratio` is wider; switches now
   widen before travel or narrow after travel, and always plan the arm motion at
   the wider of the two states.
@@ -102,6 +142,8 @@ A complete result must include:
   endpoints may be inside the conservative buffer while exact-clear. The
   planner uses 5 mm steps (adaptively subdivided to 0.5 mm near a joint limit),
   then obtains an extra 1 cm of buffered clearance before free-space motion.
+  (The step size is `RETRACT_DELTA_FAR` and the clearance distance is
+  `RETRACT_CLEARANCE`; see the 2026-09-02 entry.)
 - Added narrowly scoped contact semantics:
   - a carried part may contact only ground/the designated fixture support while
     leaving or entering its supported pose;
@@ -120,6 +162,66 @@ A complete result must include:
   removes an exact link-3/link-4 collision at the first mover pickup. Part poses
   and the fixture mesh were shifted together; the workcell and final assembly
   were not changed. Final fixture bounds are X `[-5, 15]` cm, Y `[25, 55]` cm.
+
+### 2026-09-02
+
+- Made the endpoint retract clearance distance a tunable planner parameter.
+  `plan_path_retract` still stops once the tool has travelled collision-free
+  along the retract direction by `extra_clearance`, but that value is now
+  threaded from `RETRACT_CLEARANCE` in `planning/config.py` through
+  `plan_path` / `plan_path_switch` / `plan_path_with_grasp` (both the start and
+  goal retract calls) instead of being hard-coded at 1 cm. The function-signature
+  default stays `1.0` cm, so callers that do not pass it (e.g. `online_plan.py`)
+  are unaffected. `run_motion_plan.py` passes `RETRACT_CLEARANCE` on every
+  transport/switch segment; it currently ships at `2.5` cm for the regrasp
+  standoff described below.
+- Motivation: at a regrasp the mover separates cleanly, then the wrist reorients
+  toward the rest pose and an open jaw can sweep the just-released assembly.
+  Raising `RETRACT_CLEARANCE` (try 3-5 cm) backs the arm farther out along the
+  retract direction before the free-space RRT reorients it.
+- Constraints on the value:
+  - The retract jog only runs when the segment start/goal is inside the
+    conservative buffer (`start_buffered_collision` / `goal_buffered_collision`
+    in `plan_path_with_grasp`). Run with `verbose` and look for
+    `start is within buffer`; if it is absent the jog is skipped and this
+    parameter has no effect for that segment.
+  - It is a straight-line, fixed-orientation Cartesian jog with no search. Values
+    beyond ~3-5 cm frequently leave the reachable workspace or sweep a link into
+    the scene, and a failed jog is a hard `Failed to plan path` exception.
+  - `RETRACT_DELTA_FAR` is the *step size* of this jog, not a distance. It was
+    briefly set to 3.0; restored to 0.5 (5 mm steps). Coarser steps overshoot
+    the clearance target and destabilise the per-step IK.
+- Documented every entry in `planning/config.py` with its unit and effect. The
+  `FINGER_BUFFER` / `HAND_KNUCKLE_BUFFER` / `ARM_BUFFER` constants there are
+  still not wired up; the live buffer values remain the literals in
+  `planning/robot/geometry.py`.
+
+### 2026-09-03
+
+- Stopped sending the mover ("inserter") back to the full rest pose between
+  insertions. The 2026-08-21 reorder had it retract to `rest_q_move` after every
+  step so the holder could regrasp in cleared space; that is far more travel than
+  the task needs - the mover only has to leave the assembly zone. It now parks at
+  a fixed hover pose over the pickup fixture instead, which is always free space
+  and already on the way to the next pickup.
+- Hover pose (`run_motion_plan.py`, `park_q_move`, KUKA only): flange at the
+  pickup-board XY centre, at `z = max(board_centre_z + 20 cm,
+  tallest_staged_part_top + 10 cm + 20 cm tool allowance)`, flange-down
+  orientation taken from the rest pose. Solved with
+  `inverse_kinematics_collision_free` against every staged part, the fixture, and
+  the workcell box; if there is no collision-free branch it falls back to
+  `rest_q_move`, so reliability cannot regress. The final step still returns the
+  mover home. The next step's pickup IK is now seeded from the hover config
+  instead of `rest_q_move` for path continuity.
+- Effect on `logs/kuka_pdz8_pb_aruco/plumbers_block` seed 0: re-planned, dense
+  `validate_assembly_motion` passes, and the mover's summed joint travel drops
+  from 75.6 to 56.1 rad (-26%). Not yet re-run for the cooling manifold or the
+  full seed 0-4 reliable sweep - do that before relying on it.
+- This does not restore upstream Fabrica's behaviour. Upstream never parks the
+  mover between steps: it plans `move assembly -> next pickup` directly and does
+  the holder regrasp with the mover still at the insertion pose. Our fork keeps
+  the "mover clears the assembly zone before the holder regrasps" invariant from
+  2026-08-21; only the park target changed (rest pose -> fixture hover).
 
 ## Prior full-14 feasible plans
 
@@ -307,3 +409,10 @@ speed limits, guarded approaches, and stop conditions before execution.
   Controls are Space for play/pause, left-drag to orbit, Shift+left-drag to pan,
   mouse wheel to zoom, `S`/`F` to slow down/speed up, and `V` to print the
   current camera coordinates.
+- Both wrappers (`run_rendering_opengl.sh` and `run_rendering_blender.sh`) now
+  take the same interface: positional `<log-root> <assembly> [<assembly-subdir>]`
+  plus `--run NAME` / `--log-dir PATH` to point at a run dir whose basename is not
+  the assembly name, and `--assembly-dir` / `--record-path` / `--frame-stride`
+  overrides. `--paused` works on both (the blender wrapper opens the OpenGL viewer
+  and skips the MP4). Default record paths are
+  `records/{opengl,blender}/<log-root>/<run-dir>.mp4`.

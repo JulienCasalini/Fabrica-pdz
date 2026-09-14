@@ -13,6 +13,10 @@ assembly under `assets/fabrica/` that already has a validated KUKA / PDZ plan in
 Deep dive (schema, print flow, every tunable, the fixture-pose recipe):
 [`aruco_pickup_fixture.md`](aruco_pickup_fixture.md).
 
+Only need to rebuild the motion plan / render / Gazebo assets for a plan dir
+whose fixture is already final? See
+[`regen_motion_render_gazebo_quickstart.md`](regen_motion_render_gazebo_quickstart.md).
+
 ---
 
 ## 0. Prerequisites
@@ -28,9 +32,10 @@ Deep dive (schema, print flow, every tunable, the fixture-pose recipe):
 ## 1. The five commands
 
 ```bash
+EXPERIMENT_NAME=cooling_manifold_new 	# <-- new experiment, example here
 ASSEMBLY=cooling_manifold                       # <-- the only thing to change
 REF=logs/kuka_pdz8_table111x115/$ASSEMBLY
-OUT=logs/kuka_pdz8_cm_aruco/$ASSEMBLY           # a fresh dir; the driver refuses a non-empty one
+OUT=logs/kuka_pdz8_cm_aruco/$EXPERIMENT_NAME           # a fresh dir; the driver refuses a non-empty one
 
 # 1a. seed the run from the reviewed precedence + contact graphs
 python planning/prepare_kuka_pdz8_reproduction.py --reference-dir "$REF" --output-dir "$OUT"
@@ -79,9 +84,10 @@ If the leftover perimeter is still too tight for a 30 mm marker, the generator
 now **shrinks the marker to fit** the real clean strip (down to a 12 mm floor)
 instead of failing: watch for `status: markers_small` / the
 `shrunk from … bbox estimate` line and re-check detection range at your camera
-working distance. It only errors (`no_fit`) if fewer than 3 markers of ≥ 12 mm
+working distance. It only errors (`no_fit`) if fewer than **2** markers of ≥ 12 mm
 can be placed — then relax the part / gripper spacing or accept no ArUco board
-for that assembly.
+for that assembly. At most **6** markers are ever placed, and the size sweep
+prefers a bigger marker over a more-numerous board (down to 2).
 
 ## 3. What you get (all under `"$OUT"/fixture/`)
 
@@ -89,15 +95,20 @@ for that assembly.
 |---|---|
 | `fixture.obj` | watertight single-material reference solid (collision / motion planning). **Not for printing.** |
 | `markers.json` | perception input / robot-side lookup — see below. Stays on the planning side. |
-| `fixture_body.stl` + `fixture_markers.stl` | multi-material print pair, **millimetres** (`×10`): light body + dark recessed (2.5 mm) ArUco modules. `vol(body) + vol(markers) == vol(fixture.obj) × 1000`. |
-| `fixture.3mf` | both objects, coloured and aligned, one file (best-effort). |
+| `fixture_body.stl` + `fixture_markers_white.stl` + `fixture_markers_black.stl` | 3-material print set, **millimetres** (`×10`): base skeleton (any colour) + white border/code + black fill, recessed 2.5 mm. `vol(body) + vol(white) + vol(black) == vol(fixture.obj) × 1000`. |
+| `fixture.3mf` | all three objects, coloured and aligned, one file (best-effort). |
 | `pickup.json` | the per-part pickup layout — **asserted unchanged** vs the shipped `--markers none` fixture. |
 
 Slice per `Fabrica/docs/printing_aruco_quickstart.md` §2 (matte filaments,
-ironing on the topmost surface, raised black→white purge, wipe tower on,
-0.15–0.20 mm layers → the 2.5 mm inlay is 12–17 opaque black layers). The body
-STL carries a few open edges on the recess rims — PrusaSlicer auto-repairs on
-import; `fixture.obj` itself is watertight.
+ironing on the topmost surface, raised dark→light purge, wipe tower on,
+0.15–0.20 mm layers → the 2.5 mm inlay is 12–17 opaque layers). The body STL
+carries a few open edges on the recess rims — PrusaSlicer auto-repairs on import;
+`fixture.obj` itself is watertight.
+
+The "white" inlay does **not** have to be white — ArUco thresholds on luminance,
+so a light, saturated matte **yellow** works (avoid mustard / gold / translucent).
+Prefer white for the small-marker (`status: markers_small`) boards or long camera
+range. See `aruco_pickup_fixture.md` §4 "Filament choice".
 
 ## 4. `markers.json` — the one number not to hardcode
 
@@ -134,7 +145,9 @@ fixture.obj      30 × 25 × 4.5 cm, watertight, within the 30 × 30 KUKA cap
 markers.json     DICT_4X4_50, ids 0–5, 6 markers @ 30.00 mm, status ok
                  3 on the -X edge (x = -12.9 cm), 3 on the +X edge (x = 12.9 cm),
                  coplanar at z = 0.5 cm
-mounting holes   11 plain 8 mm through-bores on the 5 cm grid
+mounting holes   plain 8 mm through-bores on the 5 cm lattice, rim ring only
+                 (4 corners forced + whatever else on the outer ring clears the
+                 pockets / marker white-footprints; interior points not attempted)
 pickup.json      identical to logs/kuka_pdz8_table111x115/cooling_manifold to 1e-14
 body+markers     volume split exact (Δ < 0.05 mm³)
 motion plan      seed 0 failed the move-arm transport path; seed 1 accepted
@@ -151,7 +164,8 @@ validator consume. `REPRODUCE_KUKA_PDZ8.md` §7 lists all four plan locations
 (shipped and ArUco, both assemblies).
 
 Regenerating the fixture makes any existing `motion.pkl` / `commands.pkl` /
-`traj.npy` in that log dir stale — step 1d rebuilds them.
+`traj.npy` in that log dir stale. Step 1d rebuilds `motion.pkl` + `commands.pkl`;
+`traj.npy` is rebuilt separately by the render step — see §6a.
 
 ## 6. Watch the re-planned motion
 
@@ -159,21 +173,31 @@ Same viewer as `REPRODUCE_KUKA_PDZ8.md` §4, pointed at the ArUco run's log root
 (`kuka_pdz8_cm_aruco` here). Needs a desktop OpenGL session; planning and
 validation do not.
 
-Record an MP4 (writes `records/opengl/<log-root>/<assembly>.mp4`):
+The wrapper defaults to `logs/<log-root>/<assembly>`, so here — where the run dir
+`$OUT` (`$EXPERIMENT_NAME`, e.g. `cooling_manifold_new`) does **not** match
+`$ASSEMBLY` — you must point it at the run dir with `--run "$EXPERIMENT_NAME"` or
+`--log-dir "$OUT"`. `run_rendering_blender.sh` takes the exact same arguments.
+
+Record an MP4 (writes `records/opengl/<log-root>/<run-dir>.mp4`):
 
 ```bash
 # on a native desktop session
-bash rendering/run_rendering_opengl.sh kuka_pdz8_cm_aruco "$ASSEMBLY"
+bash rendering/run_rendering_opengl.sh kuka_pdz8_cm_aruco "$ASSEMBLY" --log-dir "$OUT"
 
 # headless attempt (xvfb; can still fail on some GL drivers)
-bash rendering/run_rendering_opengl.sh kuka_pdz8_cm_aruco "$ASSEMBLY" --headless
+bash rendering/run_rendering_opengl.sh kuka_pdz8_cm_aruco "$ASSEMBLY" --log-dir "$OUT" --headless
 ```
+
+The MP4 is written **4× slower than real playback by default** (`--fps 30`
+recorded at 7.5 fps). Override with `--slowdown N` (`--slowdown 1` = full speed,
+`--slowdown 8` = 8×) or `export RENDER_SLOWDOWN=N`. Frame content is identical;
+only the video framerate changes, and `traj.npy` is unaffected.
 
 Open the interactive viewer paused on the first frame, with variable-speed
 playback:
 
 ```bash
-bash rendering/run_rendering_opengl.sh kuka_pdz8_cm_aruco "$ASSEMBLY" --paused
+bash rendering/run_rendering_opengl.sh kuka_pdz8_cm_aruco "$ASSEMBLY" --log-dir "$OUT" --paused
 ```
 
 Controls: `Space` plays/pauses; `S` / `F` slow down / speed up playback by 1.25×
@@ -184,6 +208,75 @@ combined with `--headless`.
 These render outputs land under `records/opengl/kuka_pdz8_cm_aruco/` and are
 gitignored (only `records/opengl/kuka_pdz8_table111x115/**` is checked in) — they
 are reproducible from the command above.
+
+### 6a. `traj.npy` — the held-part cache for the ROS / Gazebo bringup
+
+Every run of `rendering/render_motion_plan.py` (so every §6 command — paused,
+headless or record) **also writes `<plan-dir>/traj.npy`** (i.e.
+`$OUT/traj.npy` here, `logs/<log-root>/<run-dir>/traj.npy` in general) as a
+side effect: the per-frame pose of every part and the gripper across the whole
+replayed plan (`sim.export_replay_matrices()`, allow-pickle, ~40–120 MB,
+gitignored).
+
+Only one consumer needs it: the dual-arm ROS bringup
+(`lbr_dual_arm_pdz_bringup/plan_executor_node.py`) run with
+`--visualize-held-parts`, which teleports the currently-grasped part along
+`traj[frame]["part<id>"]` via gz-sim `/world/<world>/set_pose` so a held part
+follows the gripper in Gazebo. Real / mock FRI replay and the OpenGL viewer here
+do **not** use it. `gazebo.launch.py … run_executor:=true` passes
+`--visualize-held-parts` unconditionally, so a plan whose log dir has no
+`traj.npy` fails to launch there — regenerate it, or run the executor by hand
+without that flag.
+
+By default both wrappers (`run_rendering_opengl.sh` and `run_rendering_blender.sh`)
+render `logs/<log-root>/<assembly>`. For a renamed run dir (basename != assembly)
+pass `--run <basename>`, or `--log-dir <path>` for a fully explicit plan dir:
+
+```bash
+bash rendering/run_rendering_opengl.sh kuka_pdz8_cm_aruco plumbers_block \
+  --run plumbers_block_new_3 --paused
+
+bash rendering/run_rendering_opengl.sh kuka_pdz8_cm_aruco cooling_manifold \
+  --run cooling_manifold_aruco_2
+```
+
+`bash rendering/run_rendering_opengl.sh --help` (same flags for the blender
+wrapper) lists the rest (`--assembly-dir`, `--record-path`, `--frame-stride`). Or
+call the renderer directly with the two paths split:
+
+```bash
+python rendering/render_motion_plan.py \
+  --assembly-dir assets/fabrica/plumbers_block \
+  --log-dir     logs/kuka_pdz8_cm_aruco/plumbers_block_new_3
+```
+
+Either way it reads `motion.pkl` + `grasps.pkl` + `fixture/pickup.json` from the
+plan dir, opens the viewer, plays once, writes `traj.npy`, and exits. Needs a
+desktop OpenGL session (`DISPLAY`); for headless add `--headless` to the wrapper
+(or prefix the direct call with `xvfb-run -a -s "-screen 0 1920x1080x24"`) — can
+still fail on some GL drivers. `--frame-stride N` keeps only every Nth frame if
+the file size matters.
+
+> **Downstream Gazebo gotcha (not `traj.npy`-related):** the dual-arm bringup
+> spawns the fixture + parts from a *pre-baked* gz asset set under
+> `lbr_dual_arm_pdz_bringup/config/plan_<name>/` (its own `spawn_poses.json` +
+> `models/**`), generated once from a specific `--log-dir` by
+> `lbr_dual_arm_pdz_bringup/tools/generate_gz_assets.py`. Re-running the fixture /
+> motion for a plan (or repointing `plan_selection.yaml`'s `log_dir` at a new run
+> dir) makes that asset set stale — the sim then shows the *old* fixture shape and
+> pickup layout while the executor replays the new `motion.pkl`. Regenerate it:
+>
+> ```bash
+> conda run -n fabrica-kuka-pdz8 python \
+>   lbr_dual_arm_pdz_bringup/tools/generate_gz_assets.py \
+>   --assembly plumbers_block --fabrica-dir ~/Fabrica-pdz \
+>   --log-dir ~/Fabrica-pdz/logs/kuka_pdz8_cm_aruco/plumbers_block_new_3 \
+>   --out-dir lbr_dual_arm_pdz_bringup/config/plan_pb_aruco
+> ```
+>
+> (colcon `--symlink-install` picks the new files up with no rebuild; kill any
+> running `ign gazebo` first — `ros_gz_sim create -allow_renaming false` won't
+> replace same-named entities in a live server.)
 
 ## 7. Safety boundary
 
