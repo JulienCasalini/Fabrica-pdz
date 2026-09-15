@@ -124,6 +124,34 @@ class TransformLiftRemainderTests(unittest.TestCase):
 
         np.testing.assert_allclose(result[:, :3], remainder[:, :3], atol=1e-8)
 
+    def test_seam_index_requires_untransformed_successor_to_also_clear_fixture(self):
+        # Fixture footprint (already in the corrected frame): x in [1, 3], y in [-1, 1].
+        fixture_hull_xy_corrected = np.array([[1.0, -1.0], [3.0, -1.0], [3.0, 1.0], [1.0, 1.0]])
+        part_hull_local_xy = np.array([[-0.4, -0.4], [0.4, -0.4], [0.4, 0.4], [-0.4, 0.4]])
+        gripper_to_part = np.eye(4)
+        # remainder[1]=1cm, transformed by dx=5 -> 6cm: clears the fixture on its own, but the
+        # UNTRANSFORMED nominal successor remainder[2]=2cm sits squarely inside [1, 3] -- exactly
+        # the fixture-frame point this correction actually moved the fixture onto. Only
+        # remainder[3]=8cm (successor of remainder[2]) is clear both ways.
+        remainder = np.array([
+            [0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            [2.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            [8.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        ])
+        seed_full = np.array([5.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+
+        transformed, clear_i = _transform_lift_remainder(
+            self.planner, self.chain, remainder, 5.0, 0.0, 0.0, seed_full,
+            part_id='p1', motion_type='move', gripper_to_part=gripper_to_part,
+            part_hull_local_xy=part_hull_local_xy,
+            fixture_hull_xy_corrected=fixture_hull_xy_corrected, margin_cm=0.3)
+
+        # Not index 1: remainder[2], the point that would be spliced in unchanged, is still
+        # inside the fixture footprint even though the transformed waypoint at index 1 cleared.
+        self.assertEqual(clear_i, 2)
+        self.assertEqual(len(transformed), 3)  # solved[0]=seed, plus transformed[1], transformed[2]
+
 
 class BlendLiftToContinuationTests(unittest.TestCase):
     def setUp(self):

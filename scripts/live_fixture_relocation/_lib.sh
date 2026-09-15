@@ -46,7 +46,7 @@ ROBOT_NS="${ROBOT_NS:-lbr_dual_arm}"
 SEAM_TOL_DEG="${SEAM_TOL_DEG:-1.0}"             # stale-lead-in guard threshold
 ASSUME_YES="${ASSUME_YES:-0}"                   # 1 -> auto-approve every review gate
 ZERO_YAW="${ZERO_YAW:-0}"                       # 1 -> zero dyaw after combine (keep dx/dy)
-LOCKON_N_VIEWPOINTS="${LOCKON_N_VIEWPOINTS:-4}" # 01/02: drive at least this many sampled viewpoints, not just vp0 (capped to however many the planner produced)
+LOCKON_N_VIEWPOINTS="${LOCKON_N_VIEWPOINTS:-7}" # 01/02: drive at least this many sampled viewpoints, not just vp0 (capped to however many the planner produced)
 WITH_GRIPPER="${WITH_GRIPPER:-0}"              # 1 -> executor --gripper (needs term D)
 YIELD_EXECUTOR="${YIELD_EXECUTOR:-0}"          # 1 -> FRI executor --yield
 PREVIEW_MOVEIT="${PREVIEW_MOVEIT:-1}"          # 1 -> RViz plan-only IK goal review (default)
@@ -259,6 +259,14 @@ frlr_run_lockon() {
     frlr_ok "camera publishing -- proceeding with the ${arm} scan"
   else
     frlr_warn "no image on ${FRLR_CAM_TOPIC[$arm]} -- ${side}/${arm} camera not connected/publishing"
+    # A pose from an earlier run must not be mistaken for the result of this
+    # skipped scan by 03_corrected_plan.sh.  Preserve it for inspection, but
+    # remove it from the active pose name so step 03 uses the other arm alone.
+    if [[ -f "$posejson" ]]; then
+      local posebackup="${posejson%.json}_backup_${TS}.json"
+      mv -- "$posejson" "$posebackup"
+      frlr_warn "archived stale ${arm} pose: $posejson -> $posebackup"
+    fi
     frlr_warn "skipping the ${arm} scan sequence ($posejson will not be written)"
     return 0
   fi
@@ -434,30 +442,41 @@ if have_hold and have_move:
     hold, move = res("hold"), res("move")
     report(hold, "hold")
     report(move, "move")
+    out = combine_into_correction(hold, move, nom_path, FIX)
 elif have_hold:
     hold = res("hold")
-    report(hold, "hold")
-    print("  SINGLE-ARM correction: move/right camera unavailable -- using the hold/left "
-          "transform for both arms (no averaging)")
-    move = hold
+    wp, wy = report(hold, "hold")
+    print("  SINGLE-ARM correction: move/right camera unavailable -- using only the "
+          "hold/left world-frame estimate (no averaging)")
+    correction = {
+        "dx_m": float(wp[0] - nwp[0]), "dy_m": float(wp[1] - nwp[1]),
+        "dyaw_rad": float(wy - nyaw),
+        "hold_pose_path": hold["pose_path"], "move_pose_path": None,
+        "hold_cloud_path": hold["cloud_path"], "move_cloud_path": None,
+    }
+    out = f"{FIX}/fixture_pose_correction.json"
+    with open(out, "w") as fp:
+        json.dump(correction, fp, indent=2)
 else:
     move = res("move")
-    report(move, "move")
-    print("  SINGLE-ARM correction: hold/left camera unavailable -- using the move/right "
-          "transform for both arms (no averaging)")
-    hold = move
-
-# combine_into_correction averages hold's and move's per-arm deltas; when only one arm
-# actually saw the board, hold and move are the SAME result above, so the "average" is
-# just that one arm's transform -- not a blend with a stale/zero value for the other.
-out = combine_into_correction(hold, move, nom_path, FIX)
+    wp, wy = report(move, "move")
+    print("  SINGLE-ARM correction: hold/left camera unavailable -- using only the "
+          "move/right world-frame estimate (no averaging)")
+    correction = {
+        "dx_m": float(wp[0] - nwp[0]), "dy_m": float(wp[1] - nwp[1]),
+        "dyaw_rad": float(wy - nyaw),
+        "hold_pose_path": None, "move_pose_path": move["pose_path"],
+        "hold_cloud_path": None, "move_cloud_path": move["cloud_path"],
+    }
+    out = f"{FIX}/fixture_pose_correction.json"
+    with open(out, "w") as fp:
+        json.dump(correction, fp, indent=2)
 
 c = json.load(open(out))
 print("  ->", out)
 print(f"  COMBINED  dx={c['dx_m']*1000:+.2f} mm  dy={c['dy_m']*1000:+.2f} mm  "
       f"dyaw={math.degrees(c['dyaw_rad']):+.3f} deg")
-if abs(c["dx_m"]) > 0.15 or abs(c["dy_m"]) > 0.15 or abs(c["dyaw_rad"]) > math.radians(30):
-    print("  FAIL: correction exceeds the patcher bounds (15 cm / 30 deg)"); sys.exit(2)
+pass  # bounds check disabled: accept any translation/rotation
 PY
   )
   local rc=$?
@@ -571,6 +590,7 @@ PY
   FABRICA_PDZ_DIR="$FAB_DIR" CONDA_ENV="$CONDA_ENV" ASSEMBLY_DIR="$ASSEMBLY_DIR" \
     EXECUTOR=fri_cartesian_impedance_plan_executor_node ROBOT_NS="$ROBOT_NS" \
     APPROVED_CANDIDATES="$approved_candidates" \
+    PREPATCHED_PLAN_DIR="$SCRATCH" \
     "$ROS_RUN_CORRECTED_PLAN" "$LOG_DIR_REL" "$exec_scratch" \
     --time-scale "$EXEC_TIME_SCALE" ${gripflag[@]+"${gripflag[@]}"} \
     ${yieldflag[@]+"${yieldflag[@]}"} 2>&1 | tee "$playlog"

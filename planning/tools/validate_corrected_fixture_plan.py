@@ -48,6 +48,12 @@ def validate(corrected_dir: Path, source_log_dir: Path) -> dict:
         chain = chains[pickup["actor"]]
         approach = np.asarray(motion[pickup["approach_motion_index"]][2], dtype=float)
         lift = np.asarray(motion[pickup["lift_motion_index"]][2], dtype=float)
+        if pickup.get("used_untransformed_nominal_tail"):
+            reconnect = pickup.get("fixture_exit_reconnect")
+            if reconnect not in {"direct_joint", "cartesian_bridge"}:
+                raise RuntimeError(
+                    f"part {pickup['part_id']} has a reused nominal lift tail without a "
+                    f"validated fixture-exit reconnect mode")
         hi = int(pickup["corrected_hover_waypoint_index"])
         gi = int(pickup["corrected_grasp_waypoint_index"])
         lhi = int(pickup["corrected_lift_hover_waypoint_index"])
@@ -85,7 +91,8 @@ def validate(corrected_dir: Path, source_log_dir: Path) -> dict:
             "lift_rotation_metric": lift_rot,
         })
         print(f"[validate] pickup {pickup_i}/{n_pickups}: {pickup['actor']} part {pickup['part_id']} OK "
-              f"(hover={height:.3f}cm descent_xy={descent_xy:.2e}cm lift_xy={lift_xy:.2e}cm)")
+              f"(hover={height:.3f}cm descent_xy={descent_xy:.2e}cm lift_xy={lift_xy:.2e}cm; "
+              f"reconnect={pickup.get('fixture_exit_reconnect')})")
     return {"status": "passed", "pickups": results}
 
 

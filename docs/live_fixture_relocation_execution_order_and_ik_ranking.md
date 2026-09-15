@@ -52,6 +52,27 @@ scripts/live_fixture_relocation/03_corrected_plan.sh \
 > `~/fixture-relocation-scan/config/viewpoint_planner.yaml` (loaded at import, folded into
 > `scan_program.json:meta.config_sha`). Offline check: `tools/funnel_smoke.py`.
 
+> ## ⚠ Partially superseded — corrected-pickup review auto-accept + candidate reuse, 2026-09-14
+>
+> §§16, 17, 19, 19.1, 20, 21, and finding 1 of §23 describe the corrected-pickup review and
+> the final executed patch **as they stood before this change**. As of 2026-09-14:
+>
+> | # | Was (this doc) | Now |
+> |---|---|---|
+> | §16 | Operator must type y/n per candidate | **Default: auto-accept** the top-ranked candidate per pickup, no prompt. `--interactive` (reviewer) / `INTERACTIVE_MOVEIT=1` (`03_corrected_plan.sh`) restores the y/n prompt. |
+> | §17 step 2 | "Regenerates the current FK-valid candidate set" (full ~80-seed x2-regularization search) just to relocate the approved config in it | **Single FK/bounds check** of the approved config against the same tolerances — no candidate regeneration. |
+> | §19 / §19.1 | The final ROS wrapper repatches **without** the approved-candidate file — reviewed and executed plans could differ | **Fixed.** `03_corrected_plan.sh` now passes the review's approved-candidate file through to the ROS wrapper as `APPROVED_CANDIDATES`, and `run_corrected_plan.sh` forwards it to its own patch invocation as `--approved-candidates`. The executed plan is now provably the one reviewed in RViz — §19.1's 16-local-seed selection is now only a fallback for a pickup that has no approved candidate (e.g. `--no-preview-moveit`, or a diagnostic `--pickup` review that only covered some pickups). |
+> | §20 steps 14-15 | "Re-run the patcher... without the approval JSON" | Re-runs the patcher **with** the approval JSON (when the review produced one). |
+> | §21 table, "Human selection" row, execution column | "No; wrapper currently omits approved selection" | **Yes**, via `APPROVED_CANDIDATES`. |
+> | §23 finding 1 | Listed as an open discrepancy | **Resolved** — see
+>   [`../handoff_docs/live_fixture_relocation_moveit_autoaccept_and_candidate_reuse_handoff_2026-09-14.md`](../handoff_docs/live_fixture_relocation_moveit_autoaccept_and_candidate_reuse_handoff_2026-09-14.md). |
+>
+> Also new: the 80-seed (and 16-seed fallback) IK candidate searches print progress every 20
+> seeds (seed count, FK-valid count, elapsed time, ETA) instead of going silent, and every
+> `frlr_say "[i/N] ..."` step announcement in the shell scripts now renders a text progress
+> bar. §§14.3, 15, and the `[patch]`/`[review]` log excerpts elsewhere in this doc are
+> otherwise unaffected — the search algorithm, seeds, scores, and tolerances are unchanged.
+
 The reconstruction is based on the implementation as it exists in the local repositories. It distinguishes two separate IK-ranking systems:
 
 1. **Scan-viewpoint IK:** used while choosing wrist-camera lock-on viewpoints.
@@ -1217,15 +1238,25 @@ The first patch receives:
 
 and therefore uses the human-approved, manipulability/distance-ranked configurations.
 
-The final ROS wrapper then runs the patcher a second time, but does not pass the approved-candidate JSON. It regenerates `motion.pkl` independently in `$EXEC_SCRATCH` and executes that second plan.
+**As of 2026-09-14, fixed** (see the superseded-banner near the top of this document): the
+final ROS wrapper now also receives the approved-candidate JSON, via the `APPROVED_CANDIDATES`
+env var passed by `03_corrected_plan.sh`, and forwards it to its own patch invocation. The
+remainder of this section describes the *former* behavior for historical context.
 
-Consequently, as currently implemented:
+Before the fix, the final ROS wrapper ran the patcher a second time without passing the
+approved-candidate JSON. It regenerated `motion.pkl` independently in `$EXEC_SCRATCH` and
+executed that second, independently-derived plan:
 
-> The plan shown and approved in RViz is not guaranteed to contain the same corrected pickup configurations as the plan sent to the hardware executor.
+> The plan shown and approved in RViz was not guaranteed to contain the same corrected pickup
+> configurations as the plan sent to the hardware executor.
 
-### 19.1 IK selection used by the second/executed patch
+### 19.1 IK selection used by the second/executed patch (now only a fallback)
 
-Without an approved candidate, `_resolve_pickup_q_least_motion` uses:
+Since the 2026-09-14 fix, this path only runs for a pickup that has no approved candidate in
+the review file (e.g. `--no-preview-moveit`, or a diagnostic `--pickup` review that covered
+only some pickups). When an approved candidate exists, the patcher uses the single FK/bounds
+check described in the superseded-banner instead. Without an approved candidate,
+`_resolve_pickup_q_least_motion` uses:
 
 - 16 local seeds only;
 - nominal plus 15 perturbations of $\pm0.15$ rad;
@@ -1258,7 +1289,8 @@ Note that this is a norm of the complete seven-joint displacement vector; it is 
 
 ## 20. Final execution order inside `03_corrected_plan.sh`
 
-With default MoveIt preview enabled, the complete implemented order is:
+With default MoveIt preview enabled, the complete implemented order is (updated 2026-09-14
+for the auto-accept + candidate-reuse change; see the superseded banner near the top):
 
 1. Start RViz if an `/rviz2` node is not already present.
 2. Combine left and right live board estimates into `fixture_pose_correction.json`.
@@ -1266,14 +1298,18 @@ With default MoveIt preview enabled, the complete implemented order is:
 4. Present the correction review gate.
 5. Generate and rank corrected-pickup IK candidates.
 6. CHOMP-plan each presented candidate for visualization only.
-7. Obtain human acceptance for one candidate per pickup.
+7. Auto-accept the top-ranked candidate per pickup (or obtain human y/n acceptance if
+   `INTERACTIVE_MOVEIT=1`).
 8. Write the hash-bound approved-candidate JSON.
-9. Patch a first reviewed scratch `motion.pkl` using those approvals.
+9. Patch a first reviewed scratch `motion.pkl` using those approvals (single FK/bounds check
+   per approved candidate, not a full candidate-set regeneration).
 10. Verify its report, SHA-256, and five pickup records.
 11. Run offline FK validation on that reviewed scratch plan.
 12. Present the final hardware-execution gate.
-13. Invoke `run_corrected_plan.sh`.
-14. Re-run the patcher into a separate execution scratch directory without the approval JSON.
+13. Invoke `run_corrected_plan.sh` with `APPROVED_CANDIDATES` set to the same approved-candidate
+    JSON from step 8.
+14. Re-run the patcher into a separate execution scratch directory, **with** the approval JSON
+    (falls back to the legacy 16-seed search only for a pickup missing from it).
 15. Verify the second report and SHA-256.
 16. Execute the second scratch plan using `fri_cartesian_impedance_plan_executor_node`.
 17. Pass `--gripper` and `--yield` to the executor.
@@ -1282,17 +1318,20 @@ The `--yield` option affects the final FRI executor. It does not change scan-vie
 
 ## 21. Summary of the two IK ranking systems
 
-| Property | Scan-viewpoint IK | Corrected-pickup review IK | Corrected pickup actually regenerated for execution |
-|---|---|---|---|
-| Cartesian targets | Sampled camera-derived TCP viewpoints | Corrected grasp TCP pose | Corrected grasp TCP pose |
-| Target order | Descending viewpoint score $S_i$ | One pickup at a time | One pickup at a time |
-| Seeds | Chained seed + 4 full-limit random | Continuation + 16 local + 64 Latin-hypercube | 16 local |
-| Determinism | Seeds 42/43 | Seeds 0 and 20260907 | Seed 0 |
-| Collision filtering | MoveIt IK plus `/check_state_validity` | Not part of numerical candidate score; preview CHOMP must plan | Patcher robot/workcell waypoint checks later |
-| Branch score | Minimum $\lVert q-q_{\mathrm{seed}}\rVert_2$ | $0.5$ normalized inverse condition + $0.5$ normalized wrapped distance | Minimum $\lVert q-q_{\mathrm{nominal}}\rVert_2$ |
-| Manipulability used | No | Yes | No |
-| Human selection | No | Yes | No; wrapper currently omits approved selection |
-| Path planning | Straight joint path, then CHOMP | CHOMP preview only | Existing-path deformation plus sequential Cartesian IK |
+The third column now splits in two: a pickup **with** an approved candidate (the normal case
+since 2026-09-14) versus the legacy fallback for a pickup **without** one.
+
+| Property | Scan-viewpoint IK | Corrected-pickup review IK | Execution, with approved candidate | Execution, fallback (no approved candidate) |
+|---|---|---|---|---|
+| Cartesian targets | Sampled camera-derived TCP viewpoints | Corrected grasp TCP pose | Corrected grasp TCP pose | Corrected grasp TCP pose |
+| Target order | Descending viewpoint score $S_i$ | One pickup at a time | One pickup at a time | One pickup at a time |
+| Seeds | Chained seed + 4 full-limit random | Continuation + 16 local + 64 Latin-hypercube | None (reuses the approved joint vector) | 16 local |
+| Determinism | Seeds 42/43 | Seeds 0 and 20260907 | N/A | Seed 0 |
+| Collision filtering | MoveIt IK plus `/check_state_validity` | Not part of numerical candidate score; preview CHOMP must plan | Patcher robot/workcell waypoint checks later | Patcher robot/workcell waypoint checks later |
+| Branch score | Minimum $\lVert q-q_{\mathrm{seed}}\rVert_2$ | $0.5$ normalized inverse condition + $0.5$ normalized wrapped distance | N/A (identity: reused directly) | Minimum $\lVert q-q_{\mathrm{nominal}}\rVert_2$ |
+| Manipulability used | No | Yes | Indirectly (candidate was ranked by it during review) | No |
+| Human selection | No | Yes (auto-accepted by default; `--interactive`/`INTERACTIVE_MOVEIT=1` for y/n) | Yes — reuses the review's selection | No |
+| Path planning | Straight joint path, then CHOMP | CHOMP preview only | Existing-path deformation plus sequential Cartesian IK | Existing-path deformation plus sequential Cartesian IK |
 
 ## 22. Primary implementation locations
 
@@ -1330,12 +1369,13 @@ The `--yield` option affects the final FRI executor. It does not change scan-vie
 
 ## 23. Findings that merit follow-up
 
-Two implementation details are especially important before relying on the flow operationally:
+1. ~~**Reviewed-versus-executed candidate mismatch:** the final wrapper repatches without the approved-candidate file, so the executed pickup IK goals may differ from the RViz-approved goals.~~
+   **Fixed 2026-09-14** — see the superseded banner near the top of this document and
+   [`../handoff_docs/live_fixture_relocation_moveit_autoaccept_and_candidate_reuse_handoff_2026-09-14.md`](../handoff_docs/live_fixture_relocation_moveit_autoaccept_and_candidate_reuse_handoff_2026-09-14.md).
+2. **Trajectory-reselection index mismatch:** an inter-viewpoint path failure appears to drop the source viewpoint even though the code comment says to drop the destination. Still open.
 
-1. **Reviewed-versus-executed candidate mismatch:** the final wrapper repatches without the approved-candidate file, so the executed pickup IK goals may differ from the RViz-approved goals.
-2. **Trajectory-reselection index mismatch:** an inter-viewpoint path failure appears to drop the source viewpoint even though the code comment says to drop the destination.
-
-Both are conclusions from the current source implementation rather than assumptions about intended behavior.
+Both were originally conclusions from the source implementation rather than assumptions about
+intended behavior.
 
 ## 24. Proposed constrained camera-orientation optimization
 

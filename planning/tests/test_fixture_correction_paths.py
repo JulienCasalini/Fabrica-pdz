@@ -23,6 +23,16 @@ def test_five_cm_vertical_pose_path():
     assert np.all(np.diff([p[2, 3] for p in poses]) < 0.0)
 
 
+def test_vertical_pose_path_supports_nominal_five_mm_ik_knots():
+    grasp = np.eye(4)
+    hover = corrected_hover_pose(grasp)
+
+    poses = vertical_pose_path(hover, grasp, max_step_cm=0.5)
+
+    assert len(poses) == 11
+    assert np.allclose(np.diff([p[2, 3] for p in poses]), -0.5)
+
+
 def test_joint_path_join_helpers_have_exact_endpoints():
     incoming = np.array([[0.0, 0.0], [1.0, 1.0], [2.0, 2.0]])
     outgoing = np.array([[2.0, 2.0], [3.0, 3.0], [4.0, 4.0]])

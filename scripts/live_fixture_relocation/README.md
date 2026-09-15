@@ -42,8 +42,8 @@ start-of-session lock-on, least-motion-IK patcher). Run them **left → right �
 
 | # | script | what it does | motion | writes |
 |---|--------|--------------|--------|--------|
-| 1 | `01_left_hold_lockon.sh`  | open grippers → RealSense guard (`realsense_1`) → if publishing: plan 1 viewpoint → truncate to vp0 → stale-lead-in guard → JTC cycle → drive lock-on; if not, skip the scan → close grippers | yes (1 vp), if camera present | `$FIX/hold_board_pose.json` (only if the camera was publishing) |
-| 2 | `02_right_move_lockon.sh` | same for the `move` arm (lbr_two, right wrist cam, `realsense_2`) | yes (1 vp), if camera present | `$FIX/move_board_pose.json` (only if the camera was publishing) |
+| 1 | `01_left_hold_lockon.sh`  | open grippers → RealSense guard (`realsense_1`) → if publishing: plan viewpoints → keep the first 7 → stale-lead-in guard → JTC cycle → drive lock-on; if not, skip the scan → close grippers | yes (up to 7 vp), if camera present | `$FIX/hold_board_pose.json` (only if the camera was publishing) |
+| 2 | `02_right_move_lockon.sh` | same for the `move` arm (lbr_two, right wrist cam, `realsense_2`) | yes (up to 7 vp), if camera present | `$FIX/move_board_pose.json` (only if the camera was publishing) |
 | 3 | `03_corrected_plan.sh`    | open grippers → combine whichever of hold/move board poses exist (both → averaged as before; one → single-arm correction; neither → abort) → `fixture_pose_correction.json` **[gate]** → patch → report/hash + all five pickups → offline FK validation → hardware gate → ROS wrapper execution → close grippers | yes (full plan) | `$FIX/fixture_pose_correction.json`, `$SCRATCH/{motion.pkl,correction_report.json}`, `${SCRATCH}_execution/` |
 
 `$FIX = ~/Fabrica-pdz/logs/kuka_pdz8_cm_aruco/<PLAN>/fixture` (default `PLAN=plumbers_block_new_3`).
@@ -54,11 +54,12 @@ scan is skipped for a missing camera.
 
 01/02 each check their wrist camera (`/realsense_1/.../color/image_rect` for hold,
 `/realsense_2/.../color/image_rect` for move) for ~5s before scanning. If it isn't
-publishing, that script skips its scan sequence (no board-pose file is written) instead
-of failing. 03 then branches on which board-pose file(s) exist: both → combined
-(averaged) as before; exactly one → that arm's transform is used for both hold and move
-in the same `combine_into_correction` call, so the correction is just that one arm's
-measurement, not an average with a stale/zero value (flagged in the log); neither → 03
+publishing, that script skips its scan sequence instead of failing. Any existing active
+pose for that arm is moved to `${arm}_board_pose_backup_<run-timestamp>.json`, so it
+cannot be mistaken for the skipped scan. 03 then branches on which board-pose file(s)
+exist: both → combined
+(averaged) as before; exactly one → that arm's world-frame measurement is written directly
+(flagged in the log); neither → 03
 aborts.
 
 ## Rig bring-up first (host, one terminal each)
@@ -117,3 +118,30 @@ directory before invoking the executor.
 The ROS wrapper is the authoritative execution path. It requires both `motion.pkl` and
 `correction_report.json`, verifies the validated status, corrected-plan hash, and pickup
 records, then invokes ROS only after those checks pass.
+
+### Corrected-lift trajectory conditioning
+
+The shared correction patcher used by both this hardware flow and `04_mujoco_corrected_plan.sh`
+defaults to a dense, exact-self-collision-checked joint-space reconnect once a part has cleared
+the fixture. It falls back to Cartesian/RRT-STOMP only when that direct reconnect is invalid.
+The hardware gate prints the `fixture_exit_reconnect` mode for every reused nominal lift tail.
+
+The corrected local retreat now uses the nominal pickup-retract logic: regularized IK at 5 mm
+vertical knots, followed by joint interpolation to the 1 mm execution cadence. The reverse path
+is the descent, so it shares exactly the same grasp/hover joint endpoints as the post-close lift.
+Every IK knot is hard-gated at a 2 deg maximum single-joint change and a 0.02 minimum scaled
+Jacobian inverse condition (`sigma_min / sigma_max`); a rejected knot fails closed and requires a
+different reviewed pickup branch or retreat plan.
+
+This resolves the recorded `plumbers_block_new_3` part-4 artifact before fixture exit: the former
+first-lift A5 change of 0.0706 rad (4.04 deg) is `-0.000126 rad` (`-0.0072 deg`) in the verified
+corrected plan, whose largest local-lift execution step is 0.001455 rad (0.0834 deg). The shared
+patcher is used by both this real FRI flow and `04_mujoco_corrected_plan.sh`.
+
+## Offline MuJoCo phase-3 simulation
+
+`04_mujoco_corrected_plan.sh` does not depend on scripts 01–03 or any live rig process. It
+generates a simulated world-frame board pose, runs the production phase-3 correction patcher
+into a fresh `/tmp` output directory, and plays the resulting corrected plan in MuJoCo. Add
+`--viewer --realtime` for visual playback. Full instructions:
+[`live_fixture_relocation_MUJOCO_QUICKSTART.md`](../../docs/live_fixture_relocation_MUJOCO_QUICKSTART.md).

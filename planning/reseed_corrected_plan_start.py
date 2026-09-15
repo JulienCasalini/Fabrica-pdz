@@ -36,7 +36,15 @@ import numpy as np
 
 FPS = 30.0                       # must match plan_executor_node.py
 RAMP_SECONDS_DEFAULT = 2.5
-STEP_MAX_RAD = np.radians(0.5)   # per-waypoint ceiling inside the ramp
+# Per-waypoint ceiling inside the ramp. For any gap large enough that this (not
+# RAMP_SECONDS_DEFAULT) sets the point count -- i.e. ceil(gap/STEP_MAX_RAD) > round(2.5*FPS)=75,
+# true past ~37.5 deg of gap -- the ramp's steady-state cruise speed is STEP_MAX_RAD*FPS,
+# independent of gap size. At 0.5 deg this was ~15 deg/s, confirmed too fast for a "homing" move
+# on plumbers_block_new_3 (2026-09-14 21:27 run: 138.6 deg gap -> 279-pt/9.3s ramp, 39.5 deg gap
+# -> 81-pt/2.7s ramp, both ~15 deg/s cruise -- the executor's own accel limiter was already
+# catching and stretching only the few boundary segments correctly, this was the steady cruise
+# speed itself). Halved to ~7.5 deg/s cruise.
+STEP_MAX_RAD = np.radians(0.25)  # per-waypoint ceiling inside the ramp
 SKIP_BELOW_RAD = np.radians(2.0)  # gap this small: leave it, the executor blend floor copes
 
 ROLE_TO_ARM = {"hold": "lbr_one", "move": "lbr_two"}

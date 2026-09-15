@@ -3,8 +3,10 @@ import unittest
 import numpy as np
 
 from planning.patch_motion_for_fixture_correction import (
+    MAX_VERTICAL_IK_JOINT_STEP_RAD,
     _check_collision,
     _resolve_pose_near_reference,
+    _validate_vertical_ik_knot,
 )
 
 
@@ -37,6 +39,14 @@ class FakePlanner:
         return None, None, None, lambda q: self.collides
 
 
+class FakeMetric:
+    def __init__(self, inv_condition):
+        self._inv_condition = inv_condition
+
+    def inv_condition(self, q):
+        return self._inv_condition
+
+
 class RuntimeFailureTests(unittest.TestCase):
     def setUp(self):
         self.pose = np.eye(4)
@@ -59,6 +69,21 @@ class RuntimeFailureTests(unittest.TestCase):
             _check_collision(
                 FakePlanner(collides=True), np.zeros((2, 7)), 0.5,
                 part_id="x", motion_type="move", label="descent")
+
+    def test_vertical_knot_joint_step_aborts(self):
+        with self.assertRaisesRegex(RuntimeError, "changes one joint"):
+            _validate_vertical_ik_knot(
+                FakePlanner(), self.chain, np.zeros(7),
+                np.full(7, MAX_VERTICAL_IK_JOINT_STEP_RAD + 1e-6),
+                part_id="x", motion_type="move", label="vertical retract IK knot 1/10")
+
+    def test_vertical_knot_conditioning_aborts(self):
+        planner = FakePlanner()
+        planner._metric = FakeMetric(0.001)
+        with self.assertRaisesRegex(RuntimeError, "Jacobian inverse condition"):
+            _validate_vertical_ik_knot(
+                planner, self.chain, np.zeros(7), np.full(7, 1e-3),
+                part_id="x", motion_type="move", label="vertical retract IK knot 1/10")
 
 
 if __name__ == "__main__":

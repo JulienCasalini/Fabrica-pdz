@@ -10,8 +10,8 @@ live bringup, and safety-relevant flags, see
 > - **CHOMP now plans every segment** (the straight-line fast path is gone), 1.0 s x 3
 >   attempts each, and prints a `===== CHOMP ACTIVE =====` banner per segment. Step (1)
 >   below takes noticeably longer than it used to. `segment tiers` is now all `chomp`.
-> - **Viewpoint 0 is the viewpoint nearest the arm's current joints**, pinned there. Since
->   the lock-on flow truncates to vp0, that is the one you actually drive to.
+> - **Viewpoint 0 is the viewpoint nearest the arm's current joints**, pinned there. The
+>   lock-on flow drives the first seven planned viewpoints by default.
 > - **All planner tuning now lives in one file**,
 >   `~/fixture-relocation-scan/config/viewpoint_planner.yaml` — sampling density, the
 >   workspace gates, score weights, IK seed count, the orientation objective, and the
@@ -75,6 +75,8 @@ Full design: [`live_fixture_relocation_implementation_plan.md`](live_fixture_rel
 Architecture: [`live_fixture_relocation_handoff.md`](live_fixture_relocation_handoff.md).
 Guided, gated hardware run: [`live_fixture_relocation_test_protocol.md`](live_fixture_relocation_test_protocol.md).
 Latest session: [`live_fixture_relocation_session_2026-09-07_handoff.md`](live_fixture_relocation_session_2026-09-07_handoff.md).
+
+For an offline MuJoCo run that samples a simulated board pose, skips live lock-on, and immediately patches/runs the phase-3 corrected plan, see [`live_fixture_relocation_MUJOCO_QUICKSTART.md`](live_fixture_relocation_MUJOCO_QUICKSTART.md).
 
 **Everything runs on the HOST now** (not the `vision` container — the scan's motion layer
 imports `lbr_dual_arm_pdz_bringup`). Worked here for **`plumbers_block_new_3`**
@@ -166,7 +168,7 @@ python -m planning.tools.export_fixture_nominal_pose --log-dir logs/kuka_pdz8_cm
 
 Two options. **Full scan** (`--plan-viewpoints`, orbit of ~8 viewpoints per arm, also feeds
 the diagnostic point cloud) or, when the fixture is screwed down and roughly nominal, the
-**start-of-session lock-on** (one viewpoint per arm, ~4× faster, no orbit) used on 2026-09-07.
+**start-of-session lock-on** (the first seven planned viewpoints per arm, no depth capture).
 
 ### 4a. Start-of-session lock-on (per arm: `hold` then `move`)
 
@@ -188,12 +190,12 @@ python3 -m fixture_scan.run_viewpoint_planner --arm hold \
 #     "planned TCP z ... FK ... z ..."   match to a few mm
 #   expect a "===== CHOMP ACTIVE =====" banner per segment; this step is slow now.
 
-# (2) truncate the program to viewpoint 0 -- NO MOTION
+# (2) retain the first seven viewpoints -- NO MOTION
 python3 - <<'PY'
 import json, numpy as np
 FIX="/home/pdzuser/Fabrica-pdz/logs/kuka_pdz8_cm_aruco/plumbers_block_new_3/fixture"
-p=json.load(open(f"{FIX}/scan_program_hold.json")); p["viewpoints"]=[p["viewpoints"][0]]
-p["meta"]["n_viewpoints"]=1; p["meta"]["segment_tiers"]=p["meta"].get("segment_tiers",[])[:1]
+p=json.load(open(f"{FIX}/scan_program_hold.json")); p["viewpoints"]=p["viewpoints"][:7]
+p["meta"]["n_viewpoints"]=len(p["viewpoints"]); p["meta"]["segment_tiers"]=p["meta"].get("segment_tiers",[])[:len(p["viewpoints"])]
 json.dump(p,open(f"{FIX}/scan_program_hold_lockon.json","w"),indent=2)
 print("traj[0] (deg):", np.round(np.degrees(np.array(p["viewpoints"][0]["trajectory"][0])),2).tolist())
 PY
@@ -321,8 +323,8 @@ $LOG $SCRATCH --time-scale 2.5 --gripper`.
 3.  ros2 launch lbr_dual_arm_pdz_bringup move_group_ns.launch.py mode:=hardware use_cartesian_impedance:=true   # term C
 4.  setup_gripper_env.sh ; ros2 launch servo_gripper dual_grippers.launch.py   # term D (real grasp only)
 5.  python -m planning.tools.export_fixture_nominal_pose --log-dir $LOG          # once per fixture
-6.  run_viewpoint_planner --arm hold  -> truncate to vp0 -> cycle JTC -> scan_fixture --arm hold  --scan-program ..._lockon.json --no-capture-depth --jtc-time-scale 4
-7.  run_viewpoint_planner --arm move  -> truncate to vp0 -> cycle JTC -> scan_fixture --arm move  --scan-program ..._lockon.json --no-capture-depth --jtc-time-scale 4
+6.  run_viewpoint_planner --arm hold  -> retain first 7 viewpoints -> cycle JTC -> scan_fixture --arm hold  --scan-program ..._lockon.json --no-capture-depth --jtc-time-scale 4
+7.  run_viewpoint_planner --arm move  -> retain first 7 viewpoints -> cycle JTC -> scan_fixture --arm move  --scan-program ..._lockon.json --no-capture-depth --jtc-time-scale 4
 8.  combine_into_correction(hold, move)  ->  $FIX/fixture_pose_correction.json     # STOP: review dx/dy/dyaw
 9.  python -m planning.patch_motion_for_fixture_correction --correction ... --out-dir $SCRATCH   # STOP: review five report entries
 10. python -m planning.tools.validate_corrected_fixture_plan --source-log-dir $LOG --corrected-dir $SCRATCH

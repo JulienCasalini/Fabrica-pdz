@@ -19,6 +19,7 @@ dependencies:
       - matplotlib==3.10.8
       - matplotlib-inline==0.1.7
       - moviepy==1.0.3
+      - mujoco==3.12.0
       - networkx==3.4.2
       - numpy==1.26.4
       - numpy-stl==3.1.2

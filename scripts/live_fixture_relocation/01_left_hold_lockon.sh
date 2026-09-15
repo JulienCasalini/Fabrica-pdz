@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # PART 1 of 3 -- LEFT arm (hold / lbr_one / left wrist cam) start-of-session lock-on.
 #
-# Plans one viewpoint from the arm's live pose, truncates to viewpoint 0, runs the
-# stale-lead-in guard, cycles the JTC, then drives that single lock-on viewpoint and
+# Plans viewpoints from the arm's live pose, keeps the first seven by default, runs the
+# stale-lead-in guard, cycles the JTC, then drives those lock-on viewpoints and
 # writes  $FIX/hold_board_pose.json.
 #
 # Needs rig terminals A (RealSense), B (hardware), C (move_group) already up. No gripper.
