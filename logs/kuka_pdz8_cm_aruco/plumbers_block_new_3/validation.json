@@ -1,0 +1,142 @@
+{
+  "success": true,
+  "scope": "dense exact insertion replay",
+  "insertion_segments": 4,
+  "insertion_samples": 952,
+  "intended_terminal_ground_contact_samples": 0,
+  "all_parts_final": true,
+  "table_bounds_cm": {
+    "lower": [
+      -55.5,
+      -87.7
+    ],
+    "upper": [
+      55.5,
+      27.3
+    ]
+  },
+  "support_footprints": {
+    "fixture": {
+      "lower_cm": [
+        -11.0,
+        -57.70000076
+      ],
+      "upper_cm": [
+        11.0,
+        -32.70000076
+      ],
+      "within_table": true
+    },
+    "pickup_part_0": {
+      "lower_cm": [
+        -6.766002065369191,
+        -43.08464218966414
+      ],
+      "upper_cm": [
+        2.513200359352157,
+        -38.81235018966414
+      ],
+      "within_table": true
+    },
+    "final_part_0": {
+      "lower_cm": [
+        -2.13614,
+        -19.0
+      ],
+      "upper_cm": [
+        2.136152,
+        -11.0
+      ],
+      "within_table": true
+    },
+    "pickup_part_1": {
+      "lower_cm": [
+        2.4382238716623927,
+        -35.81235018966414
+      ],
+      "upper_cm": [
+        5.588625761964895,
+        -33.31534432904395
+      ],
+      "within_table": true
+    },
+    "final_part_1": {
+      "lower_cm": [
+        -5.44164,
+        -16.12348
+      ],
+      "upper_cm": [
+        -2.55836,
+        -13.62336
+      ],
+      "within_table": true
+    },
+    "pickup_part_2": {
+      "lower_cm": [
+        -6.766002065369186,
+        -57.08464218966414
+      ],
+      "upper_cm": [
+        7.48004926386354,
+        -53.08464218966413
+      ],
+      "within_table": true
+    },
+    "final_part_2": {
+      "lower_cm": [
+        -8.0,
+        -16.87342
+      ],
+      "upper_cm": [
+        8.0,
+        -12.87342
+      ],
+      "within_table": true
+    },
+    "pickup_part_3": {
+      "lower_cm": [
+        -6.766002065369187,
+        -50.08464218966413
+      ],
+      "upper_cm": [
+        3.07546721767536,
+        -46.08464218966413
+      ],
+      "within_table": true
+    },
+    "final_part_3": {
+      "lower_cm": [
+        -5.0,
+        -16.87342
+      ],
+      "upper_cm": [
+        5.0,
+        -12.87342
+      ],
+      "within_table": true
+    },
+    "pickup_part_4": {
+      "lower_cm": [
+        -6.766002065369191,
+        -35.81235018966414
+      ],
+      "upper_cm": [
+        -0.5617761283376104,
+        -33.3153480434054
+      ],
+      "within_table": true
+    },
+    "final_part_4": {
+      "lower_cm": [
+        2.55836,
+        -16.12348
+      ],
+      "upper_cm": [
+        5.44164,
+        -13.62336
+      ],
+      "within_table": true
+    }
+  },
+  "failures": []
+}

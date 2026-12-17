@@ -217,6 +217,37 @@ logs/*
 !logs/kuka_pdz8_table111x115/**
 logs/kuka_pdz8_table111x115/**/traj.npy
 
+# The plan replayed by the open-loop KUKA demo (lbr_dual_arm_pdz_bringup
+# plan_selection.yaml entry plumbers_block_new).  Track the planner outputs, the
+# generated fixture and its nominal pose, and the press-down patch scripts that
+# were applied to motion.pkl.  Backups, fixture-relocation scan data, the zip
+# archive and the traj.npy render cache stay local.
+!logs/kuka_pdz8_cm_aruco/
+logs/kuka_pdz8_cm_aruco/*
+!logs/kuka_pdz8_cm_aruco/plumbers_block_new_3/
+logs/kuka_pdz8_cm_aruco/plumbers_block_new_3/*
+!logs/kuka_pdz8_cm_aruco/plumbers_block_new_3/motion.pkl
+!logs/kuka_pdz8_cm_aruco/plumbers_block_new_3/commands.pkl
+!logs/kuka_pdz8_cm_aruco/plumbers_block_new_3/contact.pkl
+!logs/kuka_pdz8_cm_aruco/plumbers_block_new_3/precedence.pkl
+!logs/kuka_pdz8_cm_aruco/plumbers_block_new_3/grasps.pkl
+!logs/kuka_pdz8_cm_aruco/plumbers_block_new_3/tree_opt.pkl
+!logs/kuka_pdz8_cm_aruco/plumbers_block_new_3/stats.json
+!logs/kuka_pdz8_cm_aruco/plumbers_block_new_3/validation.json
+!logs/kuka_pdz8_cm_aruco/plumbers_block_new_3/patch_pb_top_pressdown_5mm.py
+!logs/kuka_pdz8_cm_aruco/plumbers_block_new_3/patch_pb_top_pressdown_generalized.py
+!logs/kuka_pdz8_cm_aruco/plumbers_block_new_3/fixture/
+logs/kuka_pdz8_cm_aruco/plumbers_block_new_3/fixture/*
+!logs/kuka_pdz8_cm_aruco/plumbers_block_new_3/fixture/fixture.obj
+!logs/kuka_pdz8_cm_aruco/plumbers_block_new_3/fixture/fixture_body.stl
+!logs/kuka_pdz8_cm_aruco/plumbers_block_new_3/fixture/fixture_markers_black.stl
+!logs/kuka_pdz8_cm_aruco/plumbers_block_new_3/fixture/fixture_markers_white.stl
+!logs/kuka_pdz8_cm_aruco/plumbers_block_new_3/fixture/fixture.3mf
+!logs/kuka_pdz8_cm_aruco/plumbers_block_new_3/fixture/fixture.png
+!logs/kuka_pdz8_cm_aruco/plumbers_block_new_3/fixture/markers.json
+!logs/kuka_pdz8_cm_aruco/plumbers_block_new_3/fixture/pickup.json
+!logs/kuka_pdz8_cm_aruco/plumbers_block_new_3/fixture/nominal_world_pose.json
+
 # Keep the reviewed KUKA/PDZ recordings, not historical render caches.
 records/*
 !records/opengl/
